@@ -50,8 +50,8 @@ export const NotebookSchema = z.object({
 });
 export type Notebook = z.infer<typeof NotebookSchema>;
 
-/** Mime type of a notebook "material": it has no file, only pages and ink. */
-export const NOTEBOOK_MIME_TYPE = "application/vnd.hayzen.notebook";
+import { NOTEBOOK_MIME_TYPE } from "./protocol.js";
+export { NOTEBOOK_MIME_TYPE };
 
 export const CourseMaterialSchema = z.object({
   id: MaterialIdSchema,

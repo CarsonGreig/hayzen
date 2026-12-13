@@ -1,5 +1,4 @@
-import { HayzenRpcError } from "@hayzen/contracts/protocol";
-import { NOTEBOOK_MIME_TYPE } from "@hayzen/contracts";
+import { HayzenRpcError, NOTEBOOK_MIME_TYPE } from "@hayzen/contracts/protocol";
 import type {
   AnnotationColor,
   AnnotationId,

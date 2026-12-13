@@ -31,7 +31,6 @@ export default defineConfig({
           if (/[\/]node_modules[\/](react|react-dom|scheduler)[\/]/.test(id)) return "react";
           if (id.includes("@tanstack")) return "router";
           if (id.includes("@base-ui") || id.includes("@floating-ui")) return "ui";
-          if (id.includes("zod")) return "zod";
           return undefined;
         },
       },

@@ -1,4 +1,5 @@
-import { NOTEBOOK_MIME_TYPE, type CourseId, type CourseMaterial, type MaterialId } from "@hayzen/contracts";
+import { NOTEBOOK_MIME_TYPE } from "@hayzen/contracts/protocol";
+import type { CourseId, CourseMaterial, MaterialId } from "@hayzen/contracts";
 import type { MaterialCategory, OrganizedMaterialGroup } from "@hayzen/core";
 import {
   BookOpen,
