@@ -66,7 +66,7 @@ function resolveRepo() {
 }
 const repo = resolveRepo();
 
-for (const file of ["main.cjs", "preload.cjs", "sqlite-worker.cjs", "ai-service.cjs", "updater.cjs"]) {
+for (const file of ["main.cjs", "preload.cjs", "sqlite-worker.cjs", "ai-service.cjs", "updater.cjs", "zod.cjs"]) {
   if (!existsSync(join(distElectron, file))) fail(`Missing dist-electron/${file}. Run \`pnpm build\` first.`);
 }
 if (!existsSync(join(webDist, "index.html"))) fail("Missing apps/web/dist. Run `pnpm build` first.");

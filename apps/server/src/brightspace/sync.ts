@@ -99,23 +99,27 @@ export function createBrightspaceService(deps: {
   const reconcileSessionState = async (requestedUniversity?: UniversityId): Promise<void> => {
     if (!deps.bridge?.hasSessionCookies || activeOperations > 0) return;
     const universityId = await resolveUniversity(requestedUniversity);
+    const sem = await deps.store.getSemester();
+    const stale = sem.connections.filter(
+      (conn) =>
+        conn.universityId === universityId &&
+        (conn.state === "connected" || conn.state === "syncing" || conn.state === "waiting_for_signin"),
+    );
+    if (stale.length === 0) return;
+
     const hasCookies = await deps.bridge.hasSessionCookies(universityId).catch(() => true);
     if (hasCookies) return;
 
-    const sem = await deps.store.getSemester();
     const now = new Date().toISOString();
     const uni = getUniversity(universityId);
-    for (const conn of sem.connections) {
-      if (conn.universityId !== universityId) continue;
-      if (conn.state === "connected" || conn.state === "syncing" || conn.state === "waiting_for_signin") {
-        await deps.store.saveConnection(
-          transitionConnection(conn, conn.provider, universityId, {
-            kind: "needs_reauth",
-            attemptAt: now,
-            error: `Sign in to ${uni.shortName} to sync.`,
-          })!,
-        );
-      }
+    for (const conn of stale) {
+      await deps.store.saveConnection(
+        transitionConnection(conn, conn.provider, universityId, {
+          kind: "needs_reauth",
+          attemptAt: now,
+          error: `Sign in to ${uni.shortName} to sync.`,
+        })!,
+      );
     }
   };
 

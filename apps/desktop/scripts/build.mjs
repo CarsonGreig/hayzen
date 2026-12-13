@@ -35,6 +35,51 @@ const lazyUpdaterExternalPlugin = {
   },
 };
 
+/**
+ * Desktop always runs SQLite inside `sqlite-worker.cjs`, never on Electron's main thread.
+ * Stubbing the test-only direct fallback keeps SqliteEngine + demo seed out of `main.cjs`.
+ */
+const workerOnlySqlitePlugin = {
+  name: "hayzen-worker-only-sqlite",
+  setup(b) {
+    b.onResolve({ filter: /^\.\.\/db\/sqlite-engine\.js$/ }, (args) =>
+      args.importer.includes("sqlite-store") ? { path: "hayzen-sqlite-stub", namespace: "hayzen-stub" } : undefined,
+    );
+    b.onLoad({ filter: /.*/, namespace: "hayzen-stub" }, () => ({
+      contents: `export class SqliteEngine { constructor() { throw new Error("SQLite must run in sqlite-worker.cjs in desktop builds."); } }`,
+      loader: "js",
+    }));
+  },
+};
+
+/**
+ * Zod v4's barrel re-exports 40+ locale tables (~300 KB) that esbuild cannot tree-shake through
+ * the `z` namespace. Hayzen only emits English validation messages, so keep `en` alone.
+ */
+const englishOnlyZodLocalesPlugin = {
+  name: "hayzen-zod-en-only",
+  setup(b) {
+    b.onLoad({ filter: /[\\/]zod[\\/]v4[\\/]locales[\\/]index\.js$/ }, () => ({
+      contents: `export { default as en } from "./en.js";\n`,
+      loader: "js",
+    }));
+  },
+};
+
+/**
+ * Share one compiled `zod.cjs` across main, sqlite-worker, and ai-service instead of bundling
+ * three copies (~400 KB saved on disk and zero duplicate Zod V8 parsing when ai-service loads).
+ */
+const sharedZodExternalPlugin = {
+  name: "hayzen-shared-zod",
+  setup(b) {
+    b.onResolve({ filter: /^zod(?:\/v4)?$/ }, () => ({
+      path: "./zod.cjs",
+      external: true,
+    }));
+  },
+};
+
 await Promise.all([
   build({
     bundle: true,
@@ -44,7 +89,23 @@ await Promise.all([
     sourcemap: true,
     minify: true,
     external,
-    plugins: [lazyAiExternalPlugin, lazyUpdaterExternalPlugin],
+    plugins: [englishOnlyZodLocalesPlugin],
+    stdin: {
+      contents: `export * from "zod";`,
+      resolveDir: resolve(desktopDir, "../../packages/contracts"),
+      loader: "js",
+    },
+    outfile: resolve(outDir, "zod.cjs"),
+  }),
+  build({
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    target: "node22",
+    sourcemap: true,
+    minify: true,
+    external,
+    plugins: [lazyAiExternalPlugin, lazyUpdaterExternalPlugin, workerOnlySqlitePlugin, sharedZodExternalPlugin, englishOnlyZodLocalesPlugin],
     entryPoints: [resolve(desktopDir, "src/main.ts")],
     outfile: resolve(outDir, "main.cjs"),
   }),
@@ -67,6 +128,7 @@ await Promise.all([
     sourcemap: true,
     minify: true,
     external,
+    plugins: [sharedZodExternalPlugin, englishOnlyZodLocalesPlugin],
     entryPoints: [serverWorkerEntry],
     outfile: resolve(outDir, "sqlite-worker.cjs"),
   }),
@@ -78,6 +140,7 @@ await Promise.all([
     sourcemap: true,
     minify: true,
     external,
+    plugins: [sharedZodExternalPlugin, englishOnlyZodLocalesPlugin],
     entryPoints: [serverAiEntry],
     outfile: resolve(outDir, "ai-service.cjs"),
   }),
@@ -94,4 +157,4 @@ await Promise.all([
   }),
 ]);
 
-console.log("Built apps/desktop/dist-electron/{main,preload,sqlite-worker,ai-service,updater}.cjs");
+console.log("Built apps/desktop/dist-electron/{main,preload,sqlite-worker,ai-service,updater,zod}.cjs");

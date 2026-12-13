@@ -202,6 +202,8 @@ function registerAppProtocol(): void {
       if (ext === ".html") {
         headers["content-security-policy"] =
           "default-src 'self' app://hayzen; script-src 'self' app://hayzen; style-src 'self' 'unsafe-inline' app://hayzen; font-src 'self' app://hayzen; img-src 'self' data: blob: http://127.0.0.1:* app://hayzen; frame-src 'self' blob: http://127.0.0.1:*; object-src 'self' blob: http://127.0.0.1:*; connect-src ws://127.0.0.1:* http://127.0.0.1:*;";
+      } else if (request.url.includes("/assets/")) {
+        headers["cache-control"] = "public, max-age=31536000, immutable";
       }
       return new Response(res.body, {
         status: 200,
@@ -443,19 +445,37 @@ if (!gotLock) {
         companionAppDir: resolve(resolveWebDistDir()),
       });
     };
-    serverInstance = await startServer();
+    let serverPromise: Promise<HayzenServerInstance> | null = null;
+    const launchServer = () => {
+      const p = startServer().then((srv) => {
+        serverInstance = srv;
+        return srv;
+      });
+      serverPromise = p;
+      return p;
+    };
+    const ensureServer = async (): Promise<HayzenServerInstance> => {
+      if (serverInstance) return serverInstance;
+      if (serverPromise) return await serverPromise;
+      throw new Error("Local server is temporarily unavailable.");
+    };
+
+    // Start the SQLite worker + WS server concurrently with BrowserWindow creation so Chromium
+    // loads HTML/CSS/JS while SQLite initializes instead of waiting serially.
+    const initialServer = launchServer();
 
     startUpdateController({
       dataDir,
       // Close SQLite and the RPC server before the installer replaces the app files.
       beforeInstall: async () => {
-        const srv = serverInstance;
+        const srv = serverInstance ?? (serverPromise ? await serverPromise.catch(() => null) : null);
         serverInstance = null;
+        serverPromise = null;
         await srv?.close();
       },
       // The renderer re-runs bootstrap on reconnect, so a fresh server is picked up transparently.
       afterInstallFailed: async () => {
-        serverInstance ??= await startServer();
+        if (!serverInstance && !serverPromise) await launchServer();
       },
       openExternal: async (url) => {
         if (/^https:\/\//i.test(url)) await shell.openExternal(url);
@@ -474,14 +494,12 @@ if (!gotLock) {
       if (evt.sender !== mainWindow?.webContents) throw new Error("Unknown browser host");
       return studyBrowser.command(command);
     });
-    ipcMain.handle("hayzen:bootstrap", (evt): HayzenDesktopBootstrap => {
+    ipcMain.handle("hayzen:bootstrap", async (evt): Promise<HayzenDesktopBootstrap> => {
       assertTrustedSender(evt);
-      if (!serverInstance) {
-        throw new Error("Local server is temporarily unavailable.");
-      }
+      const srv = await ensureServer();
       return {
-        wsUrl: serverInstance.wsUrl,
-        token: serverInstance.token,
+        wsUrl: srv.wsUrl,
+        token: srv.token,
         protocolVersion: PROTOCOL_VERSION,
         platform: process.platform,
       };
@@ -489,9 +507,7 @@ if (!gotLock) {
 
     ipcMain.handle("hayzen:openBrightspace", async (evt, rawUniversityId?: unknown) => {
       assertTrustedSender(evt);
-      if (!serverInstance) {
-        throw new Error("Local server is temporarily unavailable.");
-      }
+      const srv = await ensureServer();
       let universityId: string;
       if (rawUniversityId !== undefined && rawUniversityId !== null) {
         const parsed = UniversityIdSchema.safeParse(rawUniversityId);
@@ -500,7 +516,7 @@ if (!gotLock) {
         }
         universityId = parsed.data;
       } else {
-        const settings = await serverInstance.store.getSettings();
+        const settings = await srv.store.getSettings();
         universityId = settings.universityId;
       }
       await bridge.openSignInWindow(universityId);
@@ -536,7 +552,8 @@ if (!gotLock) {
       };
     });
 
-    mainWindow = await createMainWindow();
+    const [win] = await Promise.all([createMainWindow(), initialServer.catch(() => null)]);
+    mainWindow = win;
 
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) {
