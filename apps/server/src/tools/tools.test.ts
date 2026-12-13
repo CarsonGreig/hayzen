@@ -458,3 +458,41 @@ it("consolidates a course only once per outline and restores the previous rules 
     expect((await propose.execute(input, store)).proposedChangeId).toBeUndefined();
   } finally { await store.close(); }
 });
+
+it("looks up a course and finds files without sending the gradebook or the entire catalog", async () => {
+  const course = { id: "course_a", code: "SYSC 2310", name: "Digital systems" };
+  const files = Array.from({ length: 113 }, (_, index) => ({
+    id: "mat_" + index,
+    courseId: course.id,
+    title: index === 100 ? "Sample FINAL exam" : "Lecture " + index,
+    fileName: index + ".pdf",
+    modulePath: "Notes",
+  }));
+  const store = {
+    getSemester: async () => ({ courses: [course] }),
+    listMaterials: async () => files,
+  } as unknown as SemesterStore;
+  const lookup = EAGER_HAYZEN_TOOLS.find((t) => t.name === "get_course")!;
+  const list = EAGER_HAYZEN_TOOLS.find((t) => t.name === "material_list")!;
+  expect(EAGER_HAYZEN_TOOLS.some((t) => t.name === "material_read_pages")).toBe(true);
+  const result = await lookup.execute({ courseCode: "sysc2310", view: "overview" }, store);
+  expect(result.data).toEqual({ course });
+  expect(result.sourceIds).toEqual([]);
+  const match = await list.execute({ courseId: course.id, query: "sysc2310 final notes" }, store);
+  expect(match.data).toMatchObject({ total: 1, materials: [{ id: "mat_100", courseCode: course.code }] });
+  expect(match.summary).toContain(course.code);
+  expect(JSON.stringify(match.data).length).toBeLessThan(500);
+  const ids: string[] = [];
+  let offset: number | undefined = 0;
+  while (offset !== undefined) {
+    const page = (await list.execute({ offset }, store)).data as {
+      total: number; nextOffset?: number; materials: Array<{ id: string }>;
+    };
+    expect(page.total).toBe(113);
+    expect(page.materials.length).toBeLessThanOrEqual(20);
+    if (page.nextOffset !== undefined) expect(page.nextOffset).toBeGreaterThan(offset);
+    ids.push(...page.materials.map((m) => m.id));
+    offset = page.nextOffset;
+  }
+  expect(ids).toEqual(files.map((m) => m.id));
+});

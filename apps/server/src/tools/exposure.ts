@@ -21,7 +21,8 @@ export const EAGER_TOOL_NAMES: ReadonlySet<string> = new Set([
   "get_source",
   "simulate_grade",
   "material_search",
-  "propose_change",
+  "material_list",
+  "material_read_pages",
   "tool_search",
   "tool_call",
 ]);

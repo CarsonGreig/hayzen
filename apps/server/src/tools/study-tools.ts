@@ -79,18 +79,32 @@ export const STUDY_TOOLS = [
   defineStudyTool({
     name: "material_list",
     description:
-      "List synced Brightspace course files and imported PDFs/notes with page counts and download status.",
+      "Find files by course code, title, filename or module keywords. Prefer a short query. Use nextOffset as offset for more matches.",
     readOnly: true,
     inputSchema: z.object({
       courseId: CourseIdSchema.optional(),
+      query: z.string().trim().min(1).max(160).optional(),
+      offset: z.number().int().min(0).optional(),
     }),
-    async execute({ courseId }, store) {
-      const materials = await store.listMaterials(courseId);
+    async execute({ courseId, query, offset = 0 }, store) {
       const semester = await store.getSemester();
       const courseMap = new Map(semester.courses.map((c) => [c.id, c.code]));
+      const terms = query?.toLowerCase().split(/\s+/);
+      const materials = (await store.listMaterials(courseId)).filter((m) => {
+        if (!terms) return true;
+        const code = m.courseId && courseMap.get(m.courseId);
+        const name = [code, code?.replace(/\s/g, ""), m.title, m.fileName, m.modulePath].join(" ").toLowerCase();
+        return terms.every((term) => name.includes(term));
+      });
+      const page = materials.slice(offset, offset + 20);
+      const nextOffset = offset + page.length;
+      const codes = new Set(page.map((m) => m.courseId && courseMap.get(m.courseId)));
+      const code = codes.size === 1 ? codes.values().next().value : undefined;
       return {
         data: {
-          materials: materials.map((m) => ({
+          total: materials.length,
+          ...(nextOffset < materials.length ? { nextOffset } : {}),
+          materials: page.map((m) => ({
             id: m.id,
             courseId: m.courseId,
             courseCode: m.courseId ? courseMap.get(m.courseId) : undefined,
@@ -103,7 +117,7 @@ export const STUDY_TOOLS = [
           })),
         },
         sourceIds: [],
-        summary: `${materials.length} course material${materials.length === 1 ? "" : "s"}`,
+        summary: `${code ? code + ": " : ""}${page.length} of ${materials.length} matching files`,
       };
     },
   }),

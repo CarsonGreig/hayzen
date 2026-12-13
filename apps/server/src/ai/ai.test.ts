@@ -8,6 +8,7 @@ import type {
   SourceId,
   ThreadId,
 } from "@hayzen/contracts";
+import { createDemoSemester } from "@hayzen/core";
 import { MockLanguageModelV2, simulateReadableStream } from "ai/test";
 import type { LanguageModel } from "ai";
 import { describe, expect, it, vi } from "vitest";
@@ -362,6 +363,54 @@ describe("AiService chat", () => {
 
     const [thread] = [...threads.values()];
     expect(thread?.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+  });
+
+  it("retains a tool-only course and the beginning of a long mock exam across conversational follow-ups", async () => {
+    const { store } = fakeStore();
+    const semester = createDemoSemester();
+    semester.courses = semester.courses.filter((c) => c.code === "SYSC 2310");
+    Object.assign(store, { getSemester: async () => semester });
+    const prompts: string[] = [];
+    const exam = "First concept: sequential circuits. " + "Practice question. ".repeat(160) + "Last: counters.";
+    const model = new MockLanguageModelV2({
+      doStream: async ({ prompt, tools }) => {
+        prompts.push(JSON.stringify({ prompt, tools }));
+        const chunks: StreamPart[] = prompts.length === 1
+          ? [
+              { type: "tool-call", toolCallId: "course", toolName: "get_course", input: '{"courseCode":"SYSC 2310"}' },
+              { type: "finish", finishReason: "tool-calls", usage },
+            ]
+          : [
+              { type: "text-start", id: "reply" },
+              { type: "text-delta", id: "reply", delta: prompts.length === 2 ? exam : "Which course?" },
+              { type: "text-end", id: "reply" },
+              { type: "finish", finishReason: "stop", usage },
+            ];
+        return { stream: simulateReadableStream({ chunks }) };
+      },
+    });
+    const ai = createAiService({ store, secrets: memorySecrets(), modelFactory: async () => model as unknown as LanguageModel });
+    await ai.saveProvider({ id: "ollama", enabled: true });
+    const { signal } = new AbortController();
+    const first = await collect(ai.streamChat({ prompt: "Make a sample final based on the lecture notes." }, signal));
+    expect(first.at(-1)).toMatchObject({ type: "done", message: { content: exam } });
+    expect(prompts[1]).toContain("SYSC 2310");
+    expect(prompts[1]).not.toContain("gradeSummary");
+    const threadId = first.at(-1)!.threadId;
+    for (const prompt of ["find me a youtube video to learn the first concepts", "the course we were just talking about ifiot"]) {
+      const events = await collect(ai.streamChat({ threadId, prompt }, signal));
+      expect(events.at(-1)?.type).toBe("done");
+      const sent = prompts.at(-1)!;
+      expect(sent).toContain("SYSC 2310");
+      expect(sent).toContain(exam);
+      expect(sent).not.toContain("COMP 3005");
+      expect(sent).not.toContain("For course questions call get_course first");
+      expect(sent).not.toContain("Begin a session with one plan");
+      expect(sent.split(prompt)).toHaveLength(2);
+    }
+    await collect(ai.streamChat({ prompt: "New chat" }, signal));
+    expect(prompts.at(-1)).not.toContain("SYSC 2310");
+    expect(prompts.at(-1)).not.toContain(exam);
   });
 
   it("turns a streamed study exercise into saved native content without a provider grading call", async () => {

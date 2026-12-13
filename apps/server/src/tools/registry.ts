@@ -251,13 +251,14 @@ const BASE_TOOLS = [
   defineTool({
     name: "get_course",
     description:
-      "Get full details for a course (by courseId or course code like 'COMP 3005'), including assessments, deterministic grade standing, meetings, and linked sources.",
+      "Set view='overview' for a quick course ID lookup or 'full' for assessments, standing, meetings and sources. Only use codes or IDs from the student, attachments or results.",
     readOnly: true,
     inputSchema: z.object({
       courseId: CourseIdSchema.optional(),
       courseCode: z.string().min(2).max(40).optional(),
+      view: z.enum(["overview", "full"]).optional(),
     }),
-    async execute({ courseId, courseCode }, store) {
+    async execute({ courseId, courseCode, view }, store) {
       const semester = await store.getSemester();
       const course = courseId
         ? semester.courses.find((c) => c.id === courseId)
@@ -270,6 +271,10 @@ const BASE_TOOLS = [
           : undefined;
       if (!course) {
         return { data: { error: "Course not found" }, sourceIds: [], summary: "Course not found" };
+      }
+      if (view === "overview") {
+        const { id, code, name } = course;
+        return { data: { course: { id, code, name } }, sourceIds: [], summary: code };
       }
       const assessments = semester.assessments.filter((a) => a.courseId === course.id);
       const meetings = semester.meetings.filter((m) => m.courseId === course.id);

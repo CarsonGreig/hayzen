@@ -430,7 +430,7 @@ export async function* streamLocalCliChat(input: {
   readonly effort?: ReasoningEffort | undefined;
   readonly systemPrompt: string;
   readonly contextText: string;
-  readonly history: ReadonlyArray<ChatMessage>;
+  readonly history: ReadonlyArray<Pick<ChatMessage, "role" | "content">>;
   readonly prompt: string;
   readonly signal: AbortSignal;
 }): AsyncGenerator<string> {
@@ -444,7 +444,7 @@ export async function* streamLocalCliChat(input: {
       ? [
           "",
           "RECENT CONVERSATION:",
-          ...input.history.slice(-10).map((m) => `${m.role === "user" ? "Student" : "Hayzen"}: ${m.content}`),
+          ...input.history.map((m) => `${m.role === "user" ? "Student" : "Hayzen"}: ${m.content}`),
         ].join("\n")
       : "";
 

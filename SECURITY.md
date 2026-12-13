@@ -81,3 +81,7 @@ The official public Carleton and uOttawa policy pages are exact URL exceptions f
 Study tabs run sandboxed in Electron with no Node integration or app preload. The main process checks the IPC sender. Brightspace topic views use the university session and restrict top-level navigation to the campus origin. General browsing uses separate storage. Students can explicitly attach selected text or a short visible page excerpt to a chat. HTML files are indexed as plain text and are never executed on the application origin.
 
 Chat research runs in separate, ephemeral tabs scoped to one thread. Only approved public study and search hosts are available for top-level navigation. The model can read visible text, request screenshots, follow links and fill search fields. It cannot operate student tabs or request arbitrary JavaScript, credentials or cookie data. Taking control stops agent actions until control is returned. Local MCP and paired iPad clients do not receive browser controls. Treat third-party pages and syllabus text as untrusted evidence. Review all proposed changes in the Inbox.
+
+### 2026-12-12 · Conversation continuity
+
+Continuing a thread began sharing selected tool summaries, prior attachment labels and text excerpts, and visible study questions with the selected provider, including after a provider switch. Cropped images remained limited to the original turn. The history builder excluded browser requests and quiz answer keys. Prior references did not grant citation permissions on later turns.

@@ -36,3 +36,9 @@ Every assistant message passes through `verifyCitations()` (`packages/core/src/c
 
 1. **New tool:** Add a `defineTool(...)` entry in [`apps/server/src/tools/registry.ts`](../../apps/server/src/tools/registry.ts), keep all math inside `@hayzen/core`, mark `readOnly: true` unless it creates an Inbox proposal, update `buildSystemPrompt()` in `service.ts`, and add a test in `apps/server/src/server.test.ts`.
 2. **New provider:** Add the ID to `AiProviderIdSchema` (`packages/contracts/src/ai.ts`), register metadata & lazy factory in `apps/server/src/ai/providers.ts`, update the Settings blurb in `apps/web/src/routes/settings.tsx`, and verify secrets never leak in `apps/server/src/ai/ai.test.ts`.
+
+## 2026-12-12 · Chat history and tool costs
+
+The chat service began sharing a single history budget across study and ordinary turns. It reconstructed the conversation from the retained thread after edits, including attachment text, selected tool summaries and visible quiz questions. The student could change providers within a thread. Earlier references helped resolve follow-ups. Only evidence supplied on the current turn could authorize a citation or figure.
+
+Chat began requesting a brief course lookup by default. The full course record remained available through `view="full"`. Filtered file lists and page reads became directly available so a notes question could skip the course record and tool catalog. The local CLI semester snapshot was limited to the opening turn outside guided study. Usage totals counted each provider step, so a large early tool result could contribute input tokens multiple times.
