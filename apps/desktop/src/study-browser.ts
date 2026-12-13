@@ -12,6 +12,7 @@ interface Tab {
   controlled: boolean;
   error: string;
   visible: boolean;
+  onVisible?: () => void;
 }
 
 export function createStudyBrowser(window: () => BrowserWindow | null, universitySession: (id: UniversityId) => Promise<Session>) {
@@ -29,6 +30,7 @@ export function createStudyBrowser(window: () => BrowserWindow | null, universit
   }
   function close(tab: Tab) {
     tabs.delete(tab.id);
+    tab.onVisible?.();
     const win = window();
     if (win && !win.isDestroyed()) win.contentView.removeChildView(tab.view);
     if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
@@ -113,6 +115,7 @@ export function createStudyBrowser(window: () => BrowserWindow | null, universit
         tab.visible = w > 0 && h > 0;
         if (tab.visible) tab.view.setBounds({ x, y, width: w, height: h });
         tab.view.setVisible(tab.visible);
+        if (tab.visible) tab.onVisible?.();
         break;
       }
       case "hide": tab.visible = false; tab.view.setVisible(false); break;
@@ -127,7 +130,7 @@ export function createStudyBrowser(window: () => BrowserWindow | null, universit
       case "forward": wc.navigationHistory.goForward(); break;
       case "reload": wc.reload(); break;
       case "navigate": if (c.url) await navigate(tab, c.url); break;
-      case "take": tab.controlled = false; wc.stop(); break;
+      case "take": tab.controlled = false; wc.stop(); tab.onVisible?.(); break;
       case "release": tab.controlled = !!tab.owner; break;
     }
     return state(tab);
@@ -153,7 +156,20 @@ export function createStudyBrowser(window: () => BrowserWindow | null, universit
       try { await navigate(tab, url); }
       finally { clearTimeout(timer); signal.removeEventListener("abort", stop); }
     }
-    if (signal.aborted || !tab.controlled || !tab.visible || !allowed(tab, wc.getURL()))
+    if (opening && !request.tabId && !tab.visible && tab.controlled && !signal.aborted && tabs.has(tab.id)) {
+      await new Promise<void>((resolve) => {
+        const finish = () => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", finish);
+          delete tab.onVisible;
+          resolve();
+        };
+        const timer = setTimeout(finish, 2_000);
+        signal.addEventListener("abort", finish, { once: true });
+        tab.onVisible = finish;
+      });
+    }
+    if (signal.aborted || !tab.controlled || !tab.visible || wc.isDestroyed() || !allowed(tab, wc.getURL()))
       return { error: "Research tab is hidden, unavailable or under student control." };
     if (request.action === "screenshot") {
       const shot = await wc.capturePage();
@@ -185,7 +201,7 @@ export function createStudyBrowser(window: () => BrowserWindow | null, universit
       return { text: document.body.innerText.slice(0, 12000), links: elements.map((e, ref) =>
         ({ref, label:(e.innerText || e.placeholder || "Search").slice(0,120), url:e.href?.slice(0,500)})) };
     })()` }]);
-    if (!tab.controlled || signal.aborted) return { error: "Stopped" };
+    if (!tab.controlled || !tab.visible || wc.isDestroyed() || signal.aborted) return { error: "Stopped" };
     if (request.action === "click") {
       if (!result.href || !allowed(tab, result.href)) return { error: "Choose an allowed public link." };
       await navigate(tab, result.href);
