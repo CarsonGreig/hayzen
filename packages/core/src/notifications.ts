@@ -126,15 +126,20 @@ function courseRoute(courseId: string | undefined): string {
   return courseId ? `/courses/${encodeURIComponent(courseId)}` : "/today";
 }
 
+const UTC_SHORT_DAY = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "UTC",
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+});
+
 /** "today", "tomorrow" or "Fri, Oct 16". */
 function dayWord(today: IsoDate, date: IsoDate): string {
   const days = diffCalendarDays(today, date);
   if (days === 0) return "today";
   if (days === 1) return "tomorrow";
   const [y, m, d] = date.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(
-    new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1, 12)),
-  );
+  return UTC_SHORT_DAY.format(new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1, 12)));
 }
 
 interface DueStage {

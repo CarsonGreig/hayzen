@@ -559,11 +559,12 @@ export class SqliteEngine {
   proposeChange(input: ProposeChangeInput): { change: Change; revision: number } {
     if (input.field === "syllabus") {
       const next = CourseSyllabusSchema.parse(input.newValue);
-      const previous = this.readAllJson<Change>("changes").find(c =>
+      const changes = this.readAllJson<Change>("changes");
+      const previous = changes.find(c =>
         c.entityId === input.entityId && c.field === "syllabus" &&
         (c.newValue as { contentHash: string }).contentHash === next.contentHash);
       if (previous) return { change: previous, revision: this.getRevision() };
-      for (const c of this.readAllJson<Change>("changes")) {
+      for (const c of changes) {
         if (c.entityId === input.entityId && c.field === "syllabus" && c.status === "pending") this.dismissChange(c.id);
       }
     }
@@ -597,10 +598,11 @@ export class SqliteEngine {
   private replaceExam(expected: unknown, replacement: unknown): ExamEvent {
     const before = ExamEventSchema.parse(expected);
     const after = ExamEventSchema.parse(replacement);
-    const current = this.readAllJson<ExamEvent>("exams").find(e => e.id === before.id);
+    const row = this.stmt(this.activeDb, "SELECT json FROM exams WHERE id = ?").get(before.id) as { json: string } | undefined;
+    const current = row ? (JSON.parse(row.json) as ExamEvent) : undefined;
     if (!current || before.id !== after.id || JSON.stringify(ExamEventSchema.parse(current)) !== JSON.stringify(before))
       throw new HayzenRpcError("Conflict", "The exam schedule changed. Review the latest exam first.");
-    this.activeDb.prepare("UPDATE exams SET date = ?, json = ? WHERE id = ?")
+    this.stmt(this.activeDb, "UPDATE exams SET date = ?, json = ? WHERE id = ?")
       .run(after.date, JSON.stringify(after), after.id);
     return current;
   }
@@ -621,14 +623,15 @@ export class SqliteEngine {
       if (change.entityType === "exam" && change.field === "deferral") {
         previousSnapshot = this.replaceExam(change.oldValue, change.newValue);
       } else if (change.entityType === "course" && change.field === "syllabus") {
-        const current = this.readAllJson<Course>("courses").find(c => c.id === change.entityId);
+        const cRow = this.stmt(this.activeDb, "SELECT json FROM courses WHERE id = ?").get(change.entityId) as { json: string } | undefined;
+        const current = cRow ? (JSON.parse(cRow.json) as Course) : undefined;
         const next = CourseSyllabusSchema.parse(change.newValue);
         const material = this.getMaterial(next.materialId as MaterialId);
         if (!current || material?.courseId !== current.id || material.sha256 !== next.contentHash ||
             JSON.stringify(current.syllabus ?? null) !== JSON.stringify(change.oldValue))
           throw new HayzenRpcError("Conflict", "Course or outline changed. Review the latest outline.");
         previousSnapshot = current;
-        this.activeDb.prepare("UPDATE courses SET json = ? WHERE id = ?")
+        this.stmt(this.activeDb, "UPDATE courses SET json = ? WHERE id = ?")
           .run(JSON.stringify({ ...current, syllabus: next }), current.id);
       } else if (change.entityType === "assessment") {
         const aRow = this.activeDb
@@ -789,11 +792,12 @@ export class SqliteEngine {
           restoredFrom = this.replaceExam(change.newValue, priorReceipt.previousSnapshot);
         } else if (priorReceipt?.previousSnapshot && change.entityType === "course" && change.field === "syllabus") {
           const prev = priorReceipt.previousSnapshot as Course;
-          const current = this.readAllJson<Course>("courses").find(c => c.id === prev.id);
+          const cRow = this.stmt(this.activeDb, "SELECT json FROM courses WHERE id = ?").get(prev.id) as { json: string } | undefined;
+          const current = cRow ? (JSON.parse(cRow.json) as Course) : undefined;
           if (!current || JSON.stringify(current.syllabus) !== JSON.stringify(change.newValue))
             throw new HayzenRpcError("Conflict", "A newer outline has already been applied.");
           restoredFrom = current;
-          this.activeDb.prepare("UPDATE courses SET json = ? WHERE id = ?")
+          this.stmt(this.activeDb, "UPDATE courses SET json = ? WHERE id = ?")
             .run(JSON.stringify({ ...current, syllabus: prev.syllabus }), current.id);
         } else if (priorReceipt?.previousSnapshot && change.entityType === "assessment") {
           const prevAsmt = priorReceipt.previousSnapshot as Assessment;

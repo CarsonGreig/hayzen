@@ -40,12 +40,21 @@ export function availabilityLabel(
   return info ? { ...info, label: sameMeridiem(info.label) } : null;
 }
 
+const submittedFmtCache = new Map<string, Intl.DateTimeFormat>();
+const dayFmtCache = new Map<string, Intl.DateTimeFormat>();
+
 /** "Submitted Sep 21, 3:04 PM" from the LMS submission time, with "· late" after the due time. */
 export function submittedLabel(a: Pick<Assessment, "submittedAt" | "due">, tz = DEFAULT_TIMEZONE): string | null {
   if (!a.submittedAt) return null;
   const at = Date.parse(a.submittedAt);
   if (!Number.isFinite(at)) return null;
-  const when = new Intl.DateTimeFormat("en-CA", { timeZone: tz, month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12 }).format(at);
+  const key = `${tz}|${hour12 ? "12" : "24"}`;
+  let fmt = submittedFmtCache.get(key);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-CA", { timeZone: tz, month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12 });
+    if (submittedFmtCache.size < 32) submittedFmtCache.set(key, fmt);
+  }
+  const when = fmt.format(at);
   return `Submitted ${sameMeridiem(when)}${isSubmittedLate(a) ? " · late" : ""}`;
 }
 
@@ -125,8 +134,16 @@ export function weekdayOf(date: IsoDate): Weekday {
   return SUN_FIRST[noonUtc(date).getUTCDay()] ?? "Mon";
 }
 
-export function formatDay(date: IsoDate, opts: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" }): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "UTC", ...opts }).format(noonUtc(date));
+const DEFAULT_DAY_OPTS: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" };
+
+export function formatDay(date: IsoDate, opts: Intl.DateTimeFormatOptions = DEFAULT_DAY_OPTS): string {
+  const key = `${opts.weekday ?? ""}|${opts.month ?? ""}|${opts.day ?? ""}|${opts.year ?? ""}`;
+  let fmt = dayFmtCache.get(key);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-CA", { timeZone: "UTC", ...opts });
+    if (dayFmtCache.size < 32) dayFmtCache.set(key, fmt);
+  }
+  return fmt.format(noonUtc(date));
 }
 
 export function meetingOccursOn(meeting: ClassMeeting, date: IsoDate): boolean {

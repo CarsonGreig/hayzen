@@ -13,14 +13,21 @@ export function isValidIsoDate(value: string): boolean {
   return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
 }
 
+const ianaTzCache = new Map<string, boolean>();
+
 export function isValidIanaTimezone(tz: string): boolean {
   if (!tz || tz.length > 100) return false;
+  const cached = ianaTzCache.get(tz);
+  if (cached !== undefined) return cached;
+  let ok = false;
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: tz });
-    return true;
+    ok = true;
   } catch {
-    return false;
+    ok = false;
   }
+  if (ianaTzCache.size < 128) ianaTzCache.set(tz, ok);
+  return ok;
 }
 
 export function isValidHttpUrl(value: string): boolean {
