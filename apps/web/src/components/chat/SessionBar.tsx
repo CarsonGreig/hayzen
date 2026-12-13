@@ -54,7 +54,7 @@ export function SessionBar({
           ? plan.data.title +
             " · " +
             (next ? next.name + " · section " + (next.done + 1) : remaining === 0 ? "Time up" : "Review")
-          : "Local usage"}
+          : "Conversation usage"}
         {remaining !== null ? " · " + remaining + " min left" : ""}
       </summary>
       {plan && (
@@ -121,17 +121,19 @@ export function SessionBar({
         </div>
       )}
       <p>
-        Local only · {total("input")} input tokens · {total("output")} output tokens · {total("images")} images ·{" "}
+        {total("input")} input tokens · {total("output")} output tokens · {total("images")} images ·{" "}
         {total("imageTokens")} image tokens · {total("toolErrors")} tool errors
       </p>
       <p className="py-2">
-        Stored with this conversation. Delete it to clear its usage and progress. Nothing is sent to Hayzen
-        analytics.
+        Totals include every model call. Tool results and chat history can count again on each step.
+        Deleting the chat clears its local usage and study progress. Optional analytics shares aggregate counts.
       </p>
       {turns.map((m, i) => (
         <p key={m.id}>
           {i + 1}. {m.providerId} / {m.model} · requested effort {m.usage?.effort ?? "default"} ·{" "}
-          {m.usage?.input ?? "?"} in / {m.usage?.output ?? "?"} out
+          {m.usage?.input?.toLocaleString() ?? "?"} in / {m.usage?.output?.toLocaleString() ?? "?"} out
+          {m.usage?.cached !== undefined && ` · ${m.usage.cached.toLocaleString()} cached`}
+          {!!m.usage?.toolErrors && ` · ${m.usage.toolErrors} tool error${m.usage.toolErrors === 1 ? "" : "s"}`}
         </p>
       ))}
     </details>
