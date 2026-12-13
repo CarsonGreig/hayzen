@@ -17,7 +17,7 @@ import { PROVIDER_LABEL } from "~/lib/connections";
 import { cx, relativeTime } from "~/lib/format";
 import { hasOwnSemester } from "~/lib/onboarding";
 import { errorMessage } from "~/rpc/client";
-import { useHayzen, useNow } from "~/state/store";
+import { useHayzen, useNow, useSyncProgress } from "~/state/store";
 
 const ADD_UNIVERSITY_URL = "https://github.com/omaribrahim6/hayzen/blob/main/CONTRIBUTING-UNIVERSITIES.md";
 
@@ -153,7 +153,8 @@ function plural(n: number, one: string, many = `${one}s`): string {
 }
 
 function UniversityBand({ offline }: { readonly offline: boolean }) {
-  const { semester, settings, updateSettings, signInAndSync, syncing, syncProgress } = useHayzen();
+  const { semester, settings, updateSettings, signInAndSync, syncing } = useHayzen();
+  const { syncProgress } = useSyncProgress();
   const now = useNow();
   const universities = useUniversities();
   const [university, setUniversity] = useState<UniversityId>(settings?.universityId ?? "carleton");

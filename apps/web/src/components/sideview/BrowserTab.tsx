@@ -42,22 +42,38 @@ export function BrowserTab({tab, active}: {tab: SideTab; active: boolean}) {
     if (!host || !send || !active || !ready) return;
     let previous = "";
     let raf = 0;
-    const position = () => {
-      const {x,y,width,height} = host.getBoundingClientRect();
+    const sync = () => {
+      raf = 0;
+      const { x, y, width, height } = host.getBoundingClientRect();
       const covered = document.querySelector('[role="dialog"],[role="menu"],[role="alertdialog"],[role="listbox"]');
-      const key = covered ? "hide" : [x,y,width,height].join();
+      const key = covered ? "hide" : `${x},${y},${width},${height}`;
       if (key !== previous) {
         previous = key;
-        void send({id:tab.id,action:covered ? "hide" : "bounds",rect:{x,y,width,height}});
+        void send({ id: tab.id, action: covered ? "hide" : "bounds", rect: { x, y, width, height } });
       }
-      raf = requestAnimationFrame(position);
     };
-    position();
+    const schedule = () => {
+      if (!raf) raf = requestAnimationFrame(sync);
+    };
+    sync();
+    const ro = new ResizeObserver(schedule);
+    ro.observe(host);
+    if (host.parentElement) ro.observe(host.parentElement);
+    const desk = host.closest("[data-desk]");
+    if (desk) ro.observe(desk);
+    const mo = new MutationObserver(schedule);
+    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["role", "data-open", "hidden"] });
+    window.addEventListener("resize", schedule);
+    window.addEventListener("scroll", schedule, true);
     return () => {
-      cancelAnimationFrame(raf);
-      void send({id:tab.id,action:"hide"});
+      if (raf) cancelAnimationFrame(raf);
+      ro.disconnect();
+      mo.disconnect();
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("scroll", schedule, true);
+      void send({ id: tab.id, action: "hide" });
     };
-  },[active,ready,tab.id]);
+  }, [active, ready, tab.id]);
 
   if (!window.hayzen?.browser) return <div className="p-5 text-sm text-muted-foreground">
     {tab.url ? <a className="underline" href={tab.url} target="_blank" rel="noreferrer">Open resource in browser</a> : "Browser tabs are available in Hayzen Desktop."}

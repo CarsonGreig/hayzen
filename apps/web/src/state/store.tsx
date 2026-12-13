@@ -52,8 +52,6 @@ export interface HayzenStore {
   readonly semester: SemesterView | null;
   readonly loadError: string | null;
   readonly settings: AppSettings | null;
-  readonly syncProgress: SyncProgressEvent | null;
-  readonly syncLog: ReadonlyArray<SyncLogEntry>;
   readonly refresh: () => Promise<void>;
   /** Call a mutating method, then refresh the semester read model. */
   readonly mutate: <M extends UnaryMethodName>(method: M, input?: RpcInput<M>) => Promise<RpcOutput<M>>;
@@ -71,6 +69,11 @@ export interface HayzenStore {
   readonly signInAndSync: (universityId?: UniversityId) => Promise<SyncSummary | null>;
   readonly syncing: boolean;
   readonly lastSync: SyncOutcome | null;
+}
+
+export interface SyncProgressStore {
+  readonly syncProgress: SyncProgressEvent | null;
+  readonly syncLog: ReadonlyArray<SyncLogEntry>;
 }
 
 export interface SyncLogEntry {
@@ -704,9 +707,33 @@ function useStudyState(transport: RpcTransport, ready: boolean, semester: Semest
 }
 
 const StoreContext = createContext<HayzenStore | null>(null);
+const SyncProgressContext = createContext<SyncProgressStore>({ syncProgress: null, syncLog: [] });
 const UiContext = createContext<UiStore | null>(null);
 const StudyContext = createContext<StudyStore | null>(null);
 const NowContext = createContext<Date>(new Date());
+
+/**
+ * Isolated 30s clock provider so timer ticks never re-render HayzenProvider or useStudyState,
+ * and pause while the window is hidden.
+ */
+function NowProvider({ children }: { readonly children: ReactNode }) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const tick = () => {
+      if (!document.hidden) setNow(new Date());
+    };
+    const t = setInterval(tick, 30_000);
+    const onVisible = () => {
+      if (!document.hidden) setNow(new Date());
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+  return <NowContext.Provider value={now}>{children}</NowContext.Provider>;
+}
 
 function createInitialTransport(): RpcTransport {
   const resolver = detectEndpointResolver();
@@ -1082,6 +1109,11 @@ export function HayzenProvider({ children }: { readonly children: ReactNode }) {
     else void refresh();
   }, [transport, refresh]);
 
+  const syncProgressValue = useMemo<SyncProgressStore>(
+    () => ({ syncProgress, syncLog }),
+    [syncProgress, syncLog],
+  );
+
   const value = useMemo<HayzenStore>(
     () => ({
       transport,
@@ -1090,8 +1122,6 @@ export function HayzenProvider({ children }: { readonly children: ReactNode }) {
       semester,
       loadError,
       settings,
-      syncProgress,
-      syncLog,
       refresh,
       mutate,
       updateSettings,
@@ -1112,8 +1142,6 @@ export function HayzenProvider({ children }: { readonly children: ReactNode }) {
       semester,
       loadError,
       settings,
-      syncProgress,
-      syncLog,
       refresh,
       mutate,
       updateSettings,
@@ -1193,27 +1221,15 @@ export function HayzenProvider({ children }: { readonly children: ReactNode }) {
     [evidenceId, openEvidence, closeEvidence, connectOpen, addDialog, setAddDialog, sidebarOpen, setSidebarOpen, toggleSidebar, paletteOpen, newChatNonce, requestNewChat, renameThreadRequest, requestRenameThread],
   );
 
-  // ── Clock: one tick per 30s keeps "in progress" / "due today" honest. ──
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 30_000);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") setNow(new Date());
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      clearInterval(t);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, []);
-
   return (
     <StoreContext.Provider value={value}>
-      <UiContext.Provider value={ui}>
-        <StudyContext.Provider value={study}>
-          <NowContext.Provider value={now}>{children}</NowContext.Provider>
-        </StudyContext.Provider>
-      </UiContext.Provider>
+      <SyncProgressContext.Provider value={syncProgressValue}>
+        <UiContext.Provider value={ui}>
+          <StudyContext.Provider value={study}>
+            <NowProvider>{children}</NowProvider>
+          </StudyContext.Provider>
+        </UiContext.Provider>
+      </SyncProgressContext.Provider>
     </StoreContext.Provider>
   );
 }
@@ -1222,6 +1238,10 @@ export function useHayzen(): HayzenStore {
   const ctx = useContext(StoreContext);
   if (!ctx) throw new Error("useHayzen must be used inside <HayzenProvider>");
   return ctx;
+}
+
+export function useSyncProgress(): SyncProgressStore {
+  return useContext(SyncProgressContext);
 }
 
 export function useUi(): UiStore {

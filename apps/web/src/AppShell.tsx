@@ -18,7 +18,7 @@ import { modeOf } from "./lib/modes";
 import { parseNotificationRoute } from "./lib/notifications";
 import { resolveFirstRun, type FirstRunDecision } from "./lib/onboarding";
 import { NAV_SHORTCUTS } from "./lib/shortcuts";
-import { useHayzen, useStudy, useUi } from "./state/store";
+import { useHayzen, useStudy, useSyncProgress, useUi } from "./state/store";
 
 const AddDialogs = lazy(() => import("./components/AddDialogs").then((m) => ({ default: m.AddDialogs })));
 const CommandPalette = lazy(() => import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })));
@@ -198,7 +198,8 @@ function TopBar() {
 
 /** Persistent slim progress bar visible across the workspace whenever sync runs minimized. */
 function SyncBanner() {
-  const { syncing, syncProgress } = useHayzen();
+  const { syncing } = useHayzen();
+  const { syncProgress } = useSyncProgress();
   const { connectOpen, setConnectOpen } = useUi();
   if (!syncing || connectOpen) return null;
 

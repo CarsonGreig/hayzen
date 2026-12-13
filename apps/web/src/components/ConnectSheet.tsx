@@ -19,7 +19,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { CONNECTION_WORD, connectionOf, PROVIDER_LABEL, PROVIDER_ORDER, stateDot } from "~/lib/connections";
 import { cx, relativeTime } from "~/lib/format";
 import { errorMessage } from "~/rpc/client";
-import { useHayzen, useNow, useUi } from "~/state/store";
+import { useHayzen, useNow, useSyncProgress, useUi } from "~/state/store";
 import { Progress } from "./bits";
 import { Mascot } from "./Mascot";
 import { FieldLabel, Select } from "./controls";
@@ -148,7 +148,8 @@ function PlatformRow(props: {
 
 export function ConnectSheet() {
   const { connectOpen, setConnectOpen } = useUi();
-  const { semester, settings, transport, refresh, syncProgress, syncLog, mode, syncAll, syncing, updateSettings } = useHayzen();
+  const { semester, settings, transport, refresh, mode, syncAll, syncing, updateSettings } = useHayzen();
+  const { syncProgress, syncLog } = useSyncProgress();
   const logEndRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     logEndRef.current?.scrollIntoView({ block: "nearest" });

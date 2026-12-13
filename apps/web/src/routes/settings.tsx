@@ -90,7 +90,7 @@ import { modelFullName } from "~/components/chat/modelName";
 import { isReady, useProviderList } from "~/components/chat/providers";
 import { providerList } from "~/components/chat/providerList";
 import { useThemeGallery } from "~/lib/useThemeGallery";
-import { themePreference, useHayzen, useNow, useStudy, useUi, type ThemePreference } from "~/state/store";
+import { themePreference, useHayzen, useNow, useStudy, useSyncProgress, useUi, type ThemePreference } from "~/state/store";
 
 const SECTIONS = [
   ["appearance", "Appearance"],
@@ -698,7 +698,8 @@ function Notifications({ onError }: { readonly onError: (m: string | null) => vo
 
 // ── University ───────────────────────────────────────────────────────────────
 function University({ onError }: { readonly onError: (m: string | null) => void }) {
-  const { settings, updateSettings, semester, transport, syncAll, syncing, syncProgress, refresh, mode } = useHayzen();
+  const { settings, updateSettings, semester, transport, syncAll, syncing, refresh, mode } = useHayzen();
+  const { syncProgress } = useSyncProgress();
   const { setConnectOpen } = useUi();
   const navigate = useNavigate();
   const now = useNow();

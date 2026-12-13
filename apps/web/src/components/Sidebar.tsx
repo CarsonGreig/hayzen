@@ -31,7 +31,7 @@ import { modeOf } from "~/lib/modes";
 import { primaryUpdateAction, shouldShowUpdatePill } from "~/lib/updates";
 import { useDesktopUpdate } from "~/lib/useDesktopUpdate";
 import { errorMessage } from "~/rpc/client";
-import { useHayzen, useNow, useUi } from "~/state/store";
+import { useHayzen, useNow, useSyncProgress, useUi } from "~/state/store";
 import { MOD_KEY } from "./bits";
 import { HayzenMark } from "./HayzenMark";
 
@@ -388,7 +388,8 @@ function UpdatePill() {
 
 /** Title bar: how fresh the semester is, and the one connection action that makes sense right now. */
 export function SyncStatus() {
-  const { semester, settings, syncAll, signInAndSync, syncing, lastSync, syncProgress, mode } = useHayzen();
+  const { semester, settings, syncAll, signInAndSync, syncing, lastSync, mode } = useHayzen();
+  const { syncProgress } = useSyncProgress();
   const { setConnectOpen } = useUi();
   const now = useNow();
   const uni = getUniversity(settings?.universityId ?? semester?.universityId ?? "carleton");
