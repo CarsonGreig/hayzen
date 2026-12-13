@@ -37,6 +37,13 @@ app.setPath(
   userDataOverride && isAbsolute(userDataOverride) ? userDataOverride : join(app.getPath("appData"), "@hayzen", "desktop"),
 );
 
+// Trim unused Chromium background subsystems (spare idle renderer, BFCache DOM snapshots,
+// Cast discovery, Chrome cloud hints/translate) without affecting GPU rendering, SSO, or media.
+app.commandLine.appendSwitch(
+  "disable-features",
+  "SpareRendererForSitePerProcess,BackForwardCache,MediaRouter,OptimizationHints,Translate",
+);
+
 // Register stable app://hayzen origin before app.whenReady() so WS Origin checks are strict
 protocol.registerSchemesAsPrivileged([
   {

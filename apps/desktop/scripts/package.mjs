@@ -146,6 +146,18 @@ const config = {
   ],
   npmRebuild: false,
   nodeGypRebuild: false,
+  compression: "maximum",
+  electronLanguages: ["en", "en-US"],
+  // Strip unused Chromium locale .pak files (~46 MB uncompressed on Windows/Linux); Hayzen is English-only.
+  afterPack: async (context) => {
+    const localesDir = join(context.appOutDir, "locales");
+    if (!existsSync(localesDir)) return;
+    for (const file of readdirSync(localesDir)) {
+      if (file.endsWith(".pak") && file !== "en-US.pak") {
+        rmSync(join(localesDir, file), { force: true });
+      }
+    }
+  },
   // Every stable build writes latest*.yml and every nightly writes nightly*.yml, even for
   // versions like 2.0.0-alpha.3 (electron-builder would otherwise invent an "alpha" channel).
   detectUpdateChannel: false,
