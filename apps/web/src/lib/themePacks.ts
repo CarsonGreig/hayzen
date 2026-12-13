@@ -180,6 +180,12 @@ export function paintThemePack(root: ThemeRoot, pack: ThemePack | null, mode: Th
   if (!checked?.ok) return null;
   for (const [name, value] of Object.entries(themePackVars(checked.pack, mode))) root.style.setProperty(name, value);
   for (const [key, value] of Object.entries(themePackData(checked.pack))) if (value !== undefined) root.dataset[key] = value;
+  if (
+    typeof document !== "undefined" &&
+    (checked.pack.font?.body === "inter" || checked.pack.font?.display === "inter")
+  ) {
+    void import("@fontsource-variable/inter");
+  }
   return checked.pack;
 }
 
