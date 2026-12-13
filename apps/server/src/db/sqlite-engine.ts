@@ -2,7 +2,7 @@ import { recordStudyAnswer } from "@hayzen/core";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import {
   AppSettingsSchema,
   AssessmentSchema,
@@ -71,6 +71,9 @@ export class SqliteEngine {
   private configDb: DatabaseSync;
   private activeDb: DatabaseSync;
   private origin: SemesterOrigin;
+  private readonly stmtCache = new WeakMap<DatabaseSync, Map<string, StatementSync>>();
+  private cachedSettings: AppSettings | null = null;
+  private cachedSemester: SemesterView | null = null;
 
   constructor(dataDir: string) {
     this.dataDir = dataDir;
@@ -107,8 +110,24 @@ export class SqliteEngine {
     return this.openDb(join(this.dataDir, filename));
   }
 
+  private stmt(db: DatabaseSync, sql: string): StatementSync {
+    let map = this.stmtCache.get(db);
+    if (!map) {
+      map = new Map();
+      this.stmtCache.set(db, map);
+    }
+    let s = map.get(sql);
+    if (!s) {
+      s = db.prepare(sql);
+      map.set(sql, s);
+    }
+    return s;
+  }
+
   private switchOrigin(next: SemesterOrigin, persistMeta = true): void {
     if (this.origin === next) return;
+    this.cachedSemester = null;
+    this.stmtCache.delete(this.activeDb);
     this.activeDb.close();
     this.origin = next;
     if (persistMeta) {
@@ -135,6 +154,7 @@ export class SqliteEngine {
       }
       return result;
     } catch (err) {
+      this.cachedSemester = null;
       try {
         this.activeDb.exec("ROLLBACK;");
       } catch {
@@ -148,24 +168,26 @@ export class SqliteEngine {
   }
 
   private getMeta(db: DatabaseSync, key: string): string | null {
-    const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as
+    const row = this.stmt(db, "SELECT value FROM meta WHERE key = ?").get(key) as
       | { value: string }
       | undefined;
     return row ? row.value : null;
   }
 
   private setMeta(db: DatabaseSync, key: string, value: string): void {
-    db.prepare(
+    this.stmt(
+      db,
       "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).run(key, value);
   }
 
   private countRows(db: DatabaseSync, table: string): number {
-    const row = db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number } | undefined;
+    const row = this.stmt(db, `SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number } | undefined;
     return row?.c ?? 0;
   }
 
   private bumpRevision(): number {
+    this.cachedSemester = null;
     const current = Number(this.getMeta(this.activeDb, "revision") ?? "0");
     const next = current + 1;
     this.setMeta(this.activeDb, "revision", String(next));
@@ -177,13 +199,14 @@ export class SqliteEngine {
   }
 
   private readAllJson<T>(table: string, orderBy = "rowid ASC"): T[] {
-    const rows = this.activeDb.prepare(`SELECT json FROM ${table} ORDER BY ${orderBy}`).all() as {
+    const rows = this.stmt(this.activeDb, `SELECT json FROM ${table} ORDER BY ${orderBy}`).all() as {
       json: string;
     }[];
     return rows.map((r) => JSON.parse(r.json) as T);
   }
 
   private seedSemester(db: DatabaseSync, semester: SemesterView): void {
+    this.cachedSemester = null;
     db.exec("BEGIN IMMEDIATE;");
     try {
       for (const tbl of [
@@ -276,6 +299,7 @@ export class SqliteEngine {
   }
 
   getSemester(): SemesterView {
+    if (this.cachedSemester) return this.cachedSemester;
     const settings = this.getSettings();
     const connections = this.readAllJson<Connection>("connections");
     const lastSyncedAt = this.getMeta(this.activeDb, "last_synced_at") ?? undefined;
@@ -318,6 +342,7 @@ export class SqliteEngine {
             ],
       ...(lastSyncedAt ? { lastSyncedAt } : {}),
     };
+    this.cachedSemester = base;
     return base;
   }
 
@@ -1258,9 +1283,11 @@ export class SqliteEngine {
   }
 
   getSettings(): AppSettings {
+    if (this.cachedSettings) return this.cachedSettings;
     const raw = this.getMeta(this.configDb, "settings_json");
-    if (!raw) return AppSettingsSchema.parse({});
-    return AppSettingsSchema.parse(JSON.parse(raw));
+    const parsed = raw ? AppSettingsSchema.parse(JSON.parse(raw)) : AppSettingsSchema.parse({});
+    this.cachedSettings = parsed;
+    return parsed;
   }
 
   updateSettings(patch: AppSettingsPatch): AppSettings {
@@ -1271,10 +1298,15 @@ export class SqliteEngine {
     }
     const next = AppSettingsSchema.parse({ ...current, ...defined });
     this.setMeta(this.configDb, "settings_json", JSON.stringify(next));
+    this.cachedSettings = next;
+    this.cachedSemester = null;
     return next;
   }
 
   wipeAll(): void {
+    this.cachedSettings = null;
+    this.cachedSemester = null;
+    this.stmtCache.delete(this.activeDb);
     this.activeDb.close();
     for (const base of ["demo.db", "hayzen.db"]) {
       for (const suffix of ["", "-wal", "-shm"]) {
@@ -1387,21 +1419,49 @@ export class SqliteEngine {
     return { id, title: cleanTitle, createdAt: now, updatedAt: now, pinnedAt: null, messageCount: 0 };
   }
 
+  private getThreadSummary(threadId: ThreadId): ChatThread | null {
+    const r = this.stmt(
+      this.activeDb,
+      `SELECT t.id, t.title, t.created_at, t.updated_at, t.pinned_at,
+              (SELECT COUNT(*) FROM chat_messages m WHERE m.thread_id = t.id) AS message_count
+       FROM chat_threads t
+       WHERE t.id = ?`,
+    ).get(threadId) as
+      | {
+          id: string;
+          title: string;
+          created_at: string;
+          updated_at: string;
+          pinned_at: string | null;
+          message_count: number;
+        }
+      | undefined;
+    if (!r) return null;
+    return {
+      id: r.id as ThreadId,
+      title: r.title,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      pinnedAt: r.pinned_at ?? null,
+      messageCount: Number(r.message_count),
+    };
+  }
+
   renameThread(threadId: ThreadId, title: string): ChatThread {
     const clean = title.trim().slice(0, 80);
     if (!clean) throw new HayzenRpcError("Invalid", "A thread needs a title.");
-    const res = this.activeDb.prepare("UPDATE chat_threads SET title = ? WHERE id = ?").run(clean, threadId);
+    const res = this.stmt(this.activeDb, "UPDATE chat_threads SET title = ? WHERE id = ?").run(clean, threadId);
     if (Number(res.changes) === 0) throw new HayzenRpcError("NotFound", `Thread ${threadId} not found.`);
-    const thread = this.listThreads().find((t) => t.id === threadId);
+    const thread = this.getThreadSummary(threadId);
     if (!thread) throw new HayzenRpcError("NotFound", `Thread ${threadId} not found.`);
     return thread;
   }
 
   setThreadPinned(threadId: ThreadId, pinned: boolean): ChatThread {
     const pinnedAt = pinned ? new Date().toISOString() : null;
-    const res = this.activeDb.prepare("UPDATE chat_threads SET pinned_at = ? WHERE id = ?").run(pinnedAt, threadId);
+    const res = this.stmt(this.activeDb, "UPDATE chat_threads SET pinned_at = ? WHERE id = ?").run(pinnedAt, threadId);
     if (Number(res.changes) === 0) throw new HayzenRpcError("NotFound", `Thread ${threadId} not found.`);
-    const thread = this.listThreads().find((t) => t.id === threadId);
+    const thread = this.getThreadSummary(threadId);
     if (!thread) throw new HayzenRpcError("NotFound", `Thread ${threadId} not found.`);
     return thread;
   }

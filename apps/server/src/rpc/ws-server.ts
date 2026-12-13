@@ -574,7 +574,7 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
 
   const httpServer: Server = createHttpServer((req, res) => handleHttpRequest(req, res, "loopback"));
 
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 28 * 1024 * 1024 });
+  const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 28 * 1024 * 1024 });
 
   // One cancellable background PDF prefetch per server instance; stopped on disconnect, demo load, wipe, close, or re-sync.
   let activePrefetch: { controller: AbortController; done: Promise<void> } | null = null;
