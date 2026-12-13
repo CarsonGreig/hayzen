@@ -40,9 +40,8 @@ import {
   type UnaryMethodName,
 } from "~/rpc/client";
 import { setClockFormat } from "~/lib/format";
-import { OfflinePreviewTransport } from "~/rpc/offline";
 import { contextItemKey, MAX_CONTEXT_ITEMS, readFilePayload } from "~/lib/studyContext";
-import { activeThemePack, cacheThemePack, paintThemePack, readCachedThemePack } from "~/lib/themePacks";
+import { activeThemePack, cacheThemePack, paintThemePack, readCachedThemePack } from "~/lib/themeRuntime";
 import { ensureThemeLayers, startThemeEffects } from "~/lib/themeEffects";
 
 export interface HayzenStore {
@@ -184,6 +183,7 @@ export function applyThemePack(pack: ThemePack | null): void {
   cacheThemePack(activePack);
   applyPalette();
   applyTheme(lastPref);
+  if (activePack) startThemeEffects();
 }
 
 /** Called before first render: paint with the cached preference (dark by default). */
@@ -203,11 +203,11 @@ export function bootTheme(): void {
   } catch {
     // ignore
   }
-  ensureThemeLayers();
   activePack = readCachedThemePack();
+  if (activePack) ensureThemeLayers();
   applyAppearance(appearance);
   applyTheme(pref);
-  startThemeEffects();
+  if (activePack) startThemeEffects();
 }
 
 function readFlag(key: string, fallback: boolean): boolean {
@@ -713,15 +713,17 @@ function createInitialTransport(): RpcTransport {
   if (resolver) {
     return new LiveRpcClient(resolver);
   }
-  // No bridge and no configured URL. Only a local `vite dev` preview may fall back to demo data.
-  if (import.meta.env.DEV) return new OfflinePreviewTransport();
   return new LiveRpcClient(() => Promise.reject(new Error("unconfigured")));
 }
 
 export function HayzenProvider({ children }: { readonly children: ReactNode }) {
   const [transport, setTransport] = useState<RpcTransport>(createInitialTransport);
   const [status, setStatus] = useState<TransportStatus>(() =>
-    transport.mode === "offline" || detectEndpointResolver() ? transport.status : { kind: "unconfigured" },
+    transport.mode === "offline" || detectEndpointResolver()
+      ? transport.status
+      : import.meta.env.DEV
+        ? { kind: "connecting", attempt: 0 }
+        : { kind: "unconfigured" },
   );
   const [semester, setSemester] = useState<SemesterView | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -733,14 +735,23 @@ export function HayzenProvider({ children }: { readonly children: ReactNode }) {
   const semesterRef = useRef<SemesterView | null>(null);
   semesterRef.current = semester;
 
-  // ── Status tracking (+ dev-only fallback to Offline preview if no server ever answered) ──
+  // ── Status tracking (+ dev-only lazy fallback to Offline preview if no server ever answered) ──
   useEffect(() => {
     if (transport.mode === "offline") return;
+    let alive = true;
+    const loadOffline = () => {
+      void import("~/rpc/offline").then(({ OfflinePreviewTransport }) => {
+        if (alive) setTransport(new OfflinePreviewTransport());
+      });
+    };
     const live = transport as LiveRpcClient;
     if (!detectEndpointResolver()) {
       live.stop();
-      setStatus({ kind: "unconfigured" });
-      return;
+      if (import.meta.env.DEV) loadOffline();
+      else setStatus({ kind: "unconfigured" });
+      return () => {
+        alive = false;
+      };
     }
     const off = live.onStatus((s) => {
       if (s.kind === "open") everOpened.current = true;
@@ -751,13 +762,14 @@ export function HayzenProvider({ children }: { readonly children: ReactNode }) {
         s.kind === "reconnecting"
       ) {
         live.stop();
-        setTransport(new OfflinePreviewTransport());
+        loadOffline();
         return;
       }
       setStatus(s);
     });
     live.start();
     return () => {
+      alive = false;
       off();
       live.stop();
     };

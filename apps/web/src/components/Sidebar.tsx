@@ -22,7 +22,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "~/components/ui/button";
 import { Kbd, KbdGroup } from "~/components/ui/kbd";
 import { CONNECTION_WORD, lastSyncAt, overallState, PROVIDER_LABEL, PROVIDER_ORDER, connectionOf, stateDot } from "~/lib/connections";
@@ -34,7 +34,8 @@ import { errorMessage } from "~/rpc/client";
 import { useHayzen, useNow, useUi } from "~/state/store";
 import { MOD_KEY } from "./bits";
 import { HayzenMark } from "./HayzenMark";
-import { StudyLibrary } from "./sideview/SideView";
+
+const StudyLibrary = lazy(() => import("./sideview/SideView").then((m) => ({ default: m.StudyLibrary })));
 
 type NavPath = "/" | "/calendar" | "/inbox";
 
@@ -653,7 +654,15 @@ export function Sidebar() {
           </Button>
         </div>
 
-        {mode === "ask" ? <AskNav /> : mode === "study" ? <StudyLibrary /> : <PlanNav />}
+        {mode === "ask" ? (
+          <AskNav />
+        ) : mode === "study" ? (
+          <Suspense fallback={null}>
+            <StudyLibrary />
+          </Suspense>
+        ) : (
+          <PlanNav />
+        )}
 
         <SidebarFooter />
       </nav>

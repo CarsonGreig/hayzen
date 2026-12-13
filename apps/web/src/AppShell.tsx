@@ -1,28 +1,30 @@
 import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { AlertTriangle, Loader2, PanelLeftOpen, PanelRight, PanelRightClose, RefreshCw } from "lucide-react";
-import { AddDialogs } from "./components/AddDialogs";
+import { lazy, Suspense, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { MOD_KEY } from "./components/bits";
-import { CommandPalette } from "./components/CommandPalette";
-import { ConnectSheet } from "./components/ConnectSheet";
 import { Privacy } from "./components/Privacy";
 import { DemoBanner } from "./components/DemoBanner";
 import { DropOverlay } from "./components/DropOverlay";
 import { HayzenMark } from "./components/HayzenMark";
 import { ModeSwitch } from "./components/ModeSwitch";
 import { Sidebar, SyncStatus } from "./components/Sidebar";
-import { FloatingWindows } from "./components/sideview/FloatingWindows";
-import { SideView } from "./components/sideview/SideView";
 import { Toaster } from "./components/Toaster";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
-import { useEffect, useRef, useState } from "react";
 import { PROVIDER_LABEL } from "./lib/connections";
 import { openExternal } from "./lib/external";
 import { cx } from "./lib/format";
 import { modeOf } from "./lib/modes";
 import { parseNotificationRoute } from "./lib/notifications";
 import { resolveFirstRun, type FirstRunDecision } from "./lib/onboarding";
+import { NAV_SHORTCUTS } from "./lib/shortcuts";
 import { useHayzen, useStudy, useUi } from "./state/store";
+
+const AddDialogs = lazy(() => import("./components/AddDialogs").then((m) => ({ default: m.AddDialogs })));
+const CommandPalette = lazy(() => import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })));
+const ConnectSheet = lazy(() => import("./components/ConnectSheet").then((m) => ({ default: m.ConnectSheet })));
+const FloatingWindows = lazy(() => import("./components/sideview/FloatingWindows").then((m) => ({ default: m.FloatingWindows })));
+const SideView = lazy(() => import("./components/sideview/SideView").then((m) => ({ default: m.SideView })));
 
 const FIRST_RUN_DECISION_TIMEOUT_MS = 4_000;
 
@@ -239,11 +241,69 @@ function SyncBanner() {
   );
 }
 
+function useGlobalShortcuts(setShortcutsOpen: Dispatch<SetStateAction<boolean>>) {
+  const { paletteOpen, setPaletteOpen, toggleSidebar, requestNewChat } = useUi();
+  const { threads } = useHayzen();
+  const { toggleSideView } = useStudy();
+  const navigate = useNavigate();
+  const activeThread = useRouterState({
+    select: (s) => (s.location.pathname === "/ask" ? (s.location.search as { thread?: string }).thread : undefined),
+  });
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod || e.altKey) return;
+      const key = e.key.toLowerCase();
+      const nav = NAV_SHORTCUTS.find((n) => n.key === key);
+      if (key === "k") {
+        e.preventDefault();
+        setPaletteOpen(!paletteOpen);
+      } else if (key === "b" && !e.shiftKey) {
+        e.preventDefault();
+        toggleSidebar();
+      } else if (key === "j" && !e.shiftKey) {
+        e.preventDefault();
+        toggleSideView();
+      } else if (key === "n" && !e.shiftKey) {
+        e.preventDefault();
+        setPaletteOpen(false);
+        requestNewChat();
+        void navigate({ to: "/ask", search: {} });
+      } else if (key === "," && !e.shiftKey) {
+        e.preventDefault();
+        setPaletteOpen(false);
+        void navigate({ to: "/settings" });
+      } else if (key === "/" || (key === "?" && e.shiftKey)) {
+        e.preventDefault();
+        setPaletteOpen(false);
+        setShortcutsOpen((o) => !o);
+      } else if (e.shiftKey && (e.code === "BracketLeft" || e.code === "BracketRight") && threads.length > 0) {
+        e.preventDefault();
+        setPaletteOpen(false);
+        const at = threads.findIndex((t) => t.id === activeThread);
+        const next = e.code === "BracketLeft" ? (at <= 0 ? -1 : at - 1) : Math.min(threads.length - 1, at + 1);
+        const target = threads[next];
+        if (target && target.id !== activeThread) void navigate({ to: "/ask", search: { thread: target.id } });
+      } else if (nav && !e.shiftKey) {
+        e.preventDefault();
+        setPaletteOpen(false);
+        void navigate({ to: nav.to, search: {} } as never);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [paletteOpen, setPaletteOpen, toggleSidebar, toggleSideView, requestNewChat, navigate, threads, activeThread, setShortcutsOpen]);
+}
+
 export function AppShell() {
   const { semester } = useHayzen();
   const { sideView } = useStudy();
+  const { paletteOpen, connectOpen, addDialog } = useUi();
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const location = useRouterState({ select: (s) => s.location.pathname });
   const navigate = useNavigate();
+  useGlobalShortcuts(setShortcutsOpen);
   // Clicking a native desktop notification asks the renderer to open the relevant page.
   useEffect(() => {
     return window.hayzen?.onNavigate?.((route) => {
@@ -263,6 +323,7 @@ export function AppShell() {
   const isAssistant = location === "/ask";
   const isDesk = modeOf(location) === "study";
   const sideMaximized = !isDesk && sideView.open && sideView.maximized;
+  const hasFloatingOrSide = sideView.open || Object.keys(sideView.windows).length > 0;
   return (
     <div className="hz-stage flex h-full bg-bg">
       <Sidebar />
@@ -284,13 +345,33 @@ export function AppShell() {
               </div>
             )}
           </main>
-          {!isDesk && <SideView />}
+          {!isDesk && sideView.open && (
+            <Suspense fallback={null}>
+              <SideView />
+            </Suspense>
+          )}
         </div>
       </div>
-      <FloatingWindows />
-      <CommandPalette />
-      <ConnectSheet />
-      <AddDialogs />
+      {hasFloatingOrSide && (
+        <Suspense fallback={null}>
+          <FloatingWindows />
+        </Suspense>
+      )}
+      {(paletteOpen || shortcutsOpen) && (
+        <Suspense fallback={null}>
+          <CommandPalette shortcutsOpen={shortcutsOpen} setShortcutsOpen={setShortcutsOpen} />
+        </Suspense>
+      )}
+      {connectOpen && (
+        <Suspense fallback={null}>
+          <ConnectSheet />
+        </Suspense>
+      )}
+      {addDialog !== null && (
+        <Suspense fallback={null}>
+          <AddDialogs />
+        </Suspense>
+      )}
       <DropOverlay />
       <Toaster />
     </div>

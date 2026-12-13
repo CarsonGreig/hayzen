@@ -59,7 +59,13 @@ function score(cmd: Command, q: string): number {
   return needle.split(/\s+/).every((w) => hay.includes(w)) ? 1 : 0;
 }
 
-export function CommandPalette() {
+export function CommandPalette({
+  shortcutsOpen,
+  setShortcutsOpen,
+}: {
+  readonly shortcutsOpen: boolean;
+  readonly setShortcutsOpen: (open: boolean) => void;
+}) {
   const { paletteOpen, setPaletteOpen, toggleSidebar, requestNewChat, requestRenameThread, setConnectOpen, setAddDialog } = useUi();
   const { semester, threads, pinThread, syncAll, mode, updateSettings, settings } = useHayzen();
   const { toggleSideView, openFlashcardsTab } = useStudy();
@@ -70,57 +76,9 @@ export function CommandPalette() {
   const listRef = useRef<HTMLDivElement>(null);
   const exportCalendar = useCalendarExportOptional();
 
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const activeThread = useRouterState({
     select: (s) => (s.location.pathname === "/ask" ? (s.location.search as { thread?: string }).thread : undefined),
   });
-
-  // Global shortcuts (listed in the Keyboard shortcuts sheet, Ctrl/⌘+/).
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      if (!mod || e.altKey) return;
-      const key = e.key.toLowerCase();
-      const nav = NAV_SHORTCUTS.find((n) => n.key === key);
-      if (key === "k") {
-        e.preventDefault();
-        setPaletteOpen(!paletteOpen);
-      } else if (key === "b" && !e.shiftKey) {
-        e.preventDefault();
-        toggleSidebar();
-      } else if (key === "j" && !e.shiftKey) {
-        e.preventDefault();
-        toggleSideView();
-      } else if (key === "n" && !e.shiftKey) {
-        e.preventDefault();
-        setPaletteOpen(false);
-        requestNewChat();
-        void navigate({ to: "/ask", search: {} });
-      } else if (key === "," && !e.shiftKey) {
-        e.preventDefault();
-        setPaletteOpen(false);
-        void navigate({ to: "/settings" });
-      } else if (key === "/" || (key === "?" && e.shiftKey)) {
-        e.preventDefault();
-        setPaletteOpen(false);
-        setShortcutsOpen((o) => !o);
-      } else if (e.shiftKey && (e.code === "BracketLeft" || e.code === "BracketRight") && threads.length > 0) {
-        // Previous / next chat, in sidebar order (newest first).
-        e.preventDefault();
-        setPaletteOpen(false);
-        const at = threads.findIndex((t) => t.id === activeThread);
-        const next = e.code === "BracketLeft" ? (at <= 0 ? -1 : at - 1) : Math.min(threads.length - 1, at + 1);
-        const target = threads[next];
-        if (target && target.id !== activeThread) void navigate({ to: "/ask", search: { thread: target.id } });
-      } else if (nav && !e.shiftKey) {
-        e.preventDefault();
-        setPaletteOpen(false);
-        void navigate({ to: nav.to, search: {} } as never);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [paletteOpen, setPaletteOpen, toggleSidebar, toggleSideView, requestNewChat, navigate, threads, activeThread]);
 
   useEffect(() => {
     if (paletteOpen) {
