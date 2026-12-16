@@ -183,6 +183,9 @@ interface OriginWindowSlot {
   generation: number;
 }
 
+/** A portal or API request that never answers must not keep the hidden sync window (and the sync) alive forever. */
+const PAGE_FETCH_TIMEOUT_MS = 60_000;
+
 /**
  * Persistent Electron BrowserSession + low-RAM BrightspaceBridge.
  *
@@ -379,6 +382,12 @@ export function createElectronBrightspaceBridge(
     });
     // Untrusted portal HTML loaded in hidden sync windows must never pop up visible windows.
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    // Refuse SSO sign-out targets before any request is sent; did-* events fire too late to stop the request.
+    const refuseLogout = (evt: Electron.Event, url: string) => {
+      if (isSsoLogoutUrl(url)) evt.preventDefault();
+    };
+    win.webContents.on("will-navigate", refuseLogout);
+    win.webContents.on("will-redirect", refuseLogout);
     return win;
   };
 
@@ -399,6 +408,7 @@ export function createElectronBrightspaceBridge(
           credentials: "include",
           redirect: "manual",
           headers: { accept: "application/json" },
+          signal: AbortSignal.timeout(${PAGE_FETCH_TIMEOUT_MS}),
         });
         if (r.type === "opaqueredirect" || (r.status >= 300 && r.status < 400)) {
           return { status: r.status || 302, data: null, isJson: false, redirectedToSso: true };
@@ -553,6 +563,8 @@ export function createElectronBrightspaceBridge(
         opts.signal?.removeEventListener("abort", onAbort);
         if (!win.isDestroyed()) {
           wc.removeListener("did-start-navigation", onStartNav);
+          wc.removeListener("will-navigate", onWillNav);
+          wc.removeListener("will-redirect", onWillNav);
           wc.removeListener("did-redirect-navigation", onRedirectNav);
           wc.removeListener("did-finish-load", onFinishLoad);
           wc.removeListener("did-fail-load", onFailLoad);
@@ -575,6 +587,13 @@ export function createElectronBrightspaceBridge(
           if (!win.isDestroyed()) wc.stop();
           finish("needs_reauth", url);
         }
+      };
+
+      // Main-frame navigations and redirects only; a logout target is refused here, before its request goes out.
+      const onWillNav = (evt: Electron.Event, url: string, _isInPlace?: boolean, isMainFrame = true) => {
+        if (!isMainFrame || settled || !isSsoLogoutUrl(url)) return;
+        evt.preventDefault();
+        finish("needs_reauth", url);
       };
 
       const onRedirectNav = (_evt: Electron.Event, url: string, _isInPlace: boolean, isMainFrame: boolean) => {
@@ -763,6 +782,8 @@ export function createElectronBrightspaceBridge(
       }
 
       opts.signal?.addEventListener("abort", onAbort, { once: true });
+      wc.on("will-navigate", onWillNav);
+      wc.on("will-redirect", onWillNav);
       wc.on("did-start-navigation", onStartNav);
       wc.on("did-redirect-navigation", onRedirectNav);
       wc.on("did-finish-load", onFinishLoad);
@@ -1093,11 +1114,8 @@ export function createElectronBrightspaceBridge(
         target.webContents.on("did-navigate", refresh);
         refresh();
       };
-      showSiteInTitle(win);
-      win.webContents.on("did-create-window", (popup) => showSiteInTitle(popup));
-
       // Allow Duo / Microsoft Entra / SSO popups in the same isolated persistent session.
-      win.webContents.setWindowOpenHandler(({ url }) => {
+      const ssoPopupPolicy = ({ url }: Electron.HandlerDetails): Electron.WindowOpenHandlerResponse => {
         if (url === "about:blank" || /^https:\/\//i.test(url)) {
           return {
             action: "allow",
@@ -1116,7 +1134,14 @@ export function createElectronBrightspaceBridge(
           };
         }
         return { action: "deny" };
-      });
+      };
+      // Popups opened by popups get the same title bar and popup policy, at any depth.
+      const guardWindow = (target: BrowserWindow) => {
+        showSiteInTitle(target);
+        target.webContents.setWindowOpenHandler(ssoPopupPolicy);
+        target.webContents.on("did-create-window", guardWindow);
+      };
+      guardWindow(win);
 
       let settled = false;
       let checkingLanded = false;
@@ -1281,6 +1306,7 @@ export function createElectronBrightspaceBridge(
           method: ${JSON.stringify(method)},
           credentials: "include",
           headers: ${JSON.stringify(headersObj)},
+          signal: AbortSignal.timeout(${PAGE_FETCH_TIMEOUT_MS}),
         };
         const b = ${bodyExpr};
         if (b !== undefined) init.body = b;

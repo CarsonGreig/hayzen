@@ -163,6 +163,31 @@ describe("createElectronBrightspaceBridge hidden window lifecycle", () => {
     expect(createdWindows.every((w) => w.isDestroyed())).toBe(true);
   });
 
+  it("refuses an SSO sign-out redirect in the hidden window before its request is sent", async () => {
+    const bridge = createElectronBrightspaceBridge(() => null);
+    const prevented: string[] = [];
+    onLoadURLHook = (win) => {
+      queueMicrotask(() => {
+        const url = "https://cufed.carleton.ca/adfs/ls/?wa=wsignout1.0";
+        win.webContents.emit("will-redirect", { preventDefault: () => prevented.push(url) }, url, false, true);
+      });
+    };
+    const res = await bridge.fetchJson("carleton", "/d2l/api/versions/");
+    expect(prevented.length).toBeGreaterThan(0);
+    expect(res.status === 0 || res.redirectedToSso).toBe(true);
+  });
+
+  it("bounds every hidden-window API fetch with a timeout so a hung portal cannot stall sync", async () => {
+    const bridge = createElectronBrightspaceBridge(() => null);
+    onLoadURLHook = (win) => queueMicrotask(() => win.webContents.emit("did-finish-load"));
+    await bridge.fetchJson("carleton", "/d2l/api/versions/");
+    const scripts = createdWindows.flatMap((w) => w.webContents.executeJavaScript.mock.calls.map(([script]) => script));
+    const fetches = scripts.filter((script) => script.includes("await fetch("));
+    expect(fetches.length).toBeGreaterThan(0);
+    for (const script of fetches) expect(script).toMatch(/signal: AbortSignal\.timeout\(\d+\)/);
+    await bridge.endSync?.();
+  });
+
   it("schedules idle teardown after beginSync so a forgotten endSync never leaks a hidden window", async () => {
     vi.useFakeTimers();
     const bridge = createElectronBrightspaceBridge(() => null);
@@ -306,6 +331,13 @@ describe("sign-in window title", () => {
     popup.webContents.url = "https://api-1234.duosecurity.com/frame/prompt";
     win.webContents.emit("did-create-window", popup, {});
     expect(popup.title).toBe(`api-1234.duosecurity.com · ${base}`);
+
+    // A popup's own popup is covered too, and gets the same window-open policy.
+    expect(popup.webContents.setWindowOpenHandler).toHaveBeenCalled();
+    const nested = new MockBrowserWindow() as unknown as FakeBrowserWindow;
+    nested.webContents.url = "https://login.example.net/fake-duo";
+    popup.webContents.emit("did-create-window", nested, {});
+    expect(nested.title).toBe(`login.example.net · ${base}`);
 
     win.close();
     await signIn;
