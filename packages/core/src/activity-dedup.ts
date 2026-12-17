@@ -22,11 +22,56 @@ const SAME_WORK_WINDOW_MS = 36 * 60 * 60 * 1000;
 
 /** Words that describe how work is handed in or answered, not which work it is. */
 const HAND_IN_WORDS = new Set([
-  "submit", "submission", "submissions", "upload", "uploads", "place", "here", "dropbox", "drop", "box",
-  "hand", "in", "pdf", "pdfs", "file", "files", "show", "your", "you", "work", "working", "workings",
-  "solution", "solutions", "complete", "completed", "multiple", "choice", "mc", "mcq", "online",
-  "answer", "answers", "written", "question", "questions", "portion", "component", "the", "to",
-  "for", "of", "and", "on", "with", "d2l", "brightspace", "dépôt", "remise", "deposit",
+  "submit",
+  "submission",
+  "submissions",
+  "upload",
+  "uploads",
+  "place",
+  "here",
+  "dropbox",
+  "drop",
+  "box",
+  "hand",
+  "in",
+  "pdf",
+  "pdfs",
+  "file",
+  "files",
+  "show",
+  "your",
+  "you",
+  "work",
+  "working",
+  "workings",
+  "solution",
+  "solutions",
+  "complete",
+  "completed",
+  "multiple",
+  "choice",
+  "mc",
+  "mcq",
+  "online",
+  "answer",
+  "answers",
+  "written",
+  "question",
+  "questions",
+  "portion",
+  "component",
+  "the",
+  "to",
+  "for",
+  "of",
+  "and",
+  "on",
+  "with",
+  "d2l",
+  "brightspace",
+  "dépôt",
+  "remise",
+  "deposit",
 ]);
 const FORMAT_WORDS = new Set(["quiz", "quizzes"]);
 const WORD_ALIASES: Readonly<Record<string, string>> = {
@@ -57,7 +102,8 @@ export function activityIdentity(rawTitle: string): string | null {
     // "A1", "hw03", "Lab2" read as a word and a number.
     const glued = /^(\p{L}+?)(\d+[a-z]?)$/u.exec(piece);
     const parts = glued && glued[1] && glued[2] ? [glued[1], glued[2]] : [piece];
-    for (const part of parts) tokens.push(/^\d+[a-z]?$/.test(part) ? part.replace(/^0+(?=\d)/, "") : part);
+    for (const part of parts)
+      tokens.push(/^\d+[a-z]?$/.test(part) ? part.replace(/^0+(?=\d)/, "") : part);
   }
   const named = tokens.map((t, i) => {
     // A lone "a" names an assignment only when a number follows it.
@@ -97,13 +143,16 @@ const pickDue = (dues: ReadonlyArray<DueAt | undefined>, latest: boolean): DueAt
   for (const d of dues) {
     if (!d) continue;
     if (!best) best = d;
-    else if (latest ? dueSortKeyMs(d) > dueSortKeyMs(best) : dueSortKeyMs(d) < dueSortKeyMs(best)) best = d;
+    else if (latest ? dueSortKeyMs(d) > dueSortKeyMs(best) : dueSortKeyMs(d) < dueSortKeyMs(best))
+      best = d;
   }
   return best;
 };
 
 function combine(members: ReadonlyArray<ActivityCandidate>): Assessment {
-  const ordered = [...members].sort((a, b) => ACTIVITY_RANK[a.activity] - ACTIVITY_RANK[b.activity]);
+  const ordered = [...members].sort(
+    (a, b) => ACTIVITY_RANK[a.activity] - ACTIVITY_RANK[b.activity],
+  );
   const all = ordered.map((m) => m.assessment);
   const lead = all[0]!;
   const named = all.reduce((best, a) => (a.title.length < best.title.length ? a : best), lead);
@@ -120,7 +169,11 @@ function combine(members: ReadonlyArray<ActivityCandidate>): Assessment {
 
   const submittedAt =
     state === "submitted" || state === "graded"
-      ? work.map((a) => a.submittedAt).filter((s): s is string => Boolean(s)).sort().at(-1)
+      ? work
+          .map((a) => a.submittedAt)
+          .filter((s): s is string => Boolean(s))
+          .sort()
+          .at(-1)
       : undefined;
   const tracked = work.every((a) => a.submissionTracked === true);
   const submittable = work.some((a) => a.submittable === true)
@@ -128,12 +181,22 @@ function combine(members: ReadonlyArray<ActivityCandidate>): Assessment {
     : work.some((a) => a.submittable === false)
       ? false
       : undefined;
-  const due = pickDue(all.map((a) => a.due), false);
-  const availableFrom = pickDue(all.map((a) => a.availableFrom), false);
-  const closesAt = pickDue(all.map((a) => a.closesAt), true);
+  const due = pickDue(
+    all.map((a) => a.due),
+    false,
+  );
+  const availableFrom = pickDue(
+    all.map((a) => a.availableFrom),
+    false,
+  );
+  const closesAt = pickDue(
+    all.map((a) => a.closesAt),
+    true,
+  );
   const categorized = all.find((a) => a.categoryId !== undefined);
   const feedback = graded?.feedback ?? all.find((a) => a.feedback)?.feedback;
-  const displayedGrade = graded?.displayedGrade ?? all.find((a) => a.displayedGrade)?.displayedGrade;
+  const displayedGrade =
+    graded?.displayedGrade ?? all.find((a) => a.displayedGrade)?.displayedGrade;
   const {
     due: _due,
     availableFrom: _from,
@@ -160,7 +223,9 @@ function combine(members: ReadonlyArray<ActivityCandidate>): Assessment {
     ...(submittedAt ? { submittedAt } : {}),
     weight: all.find((a) => a.weight !== null)?.weight ?? null,
     ...(categorized?.categoryId !== undefined ? { categoryId: categorized.categoryId } : {}),
-    ...(categorized?.categoryWeight !== undefined ? { categoryWeight: categorized.categoryWeight } : {}),
+    ...(categorized?.categoryWeight !== undefined
+      ? { categoryWeight: categorized.categoryWeight }
+      : {}),
     score: graded?.score ?? null,
     ...(displayedGrade ? { displayedGrade } : {}),
     ...(feedback ? { feedback } : {}),
@@ -189,7 +254,11 @@ export function mergeActivityDuplicates(items: ReadonlyArray<ActivityCandidate>)
       for (const id of item.gradeItemIds) group.gradeItems.add(id);
       groupOf.set(item, group);
     } else {
-      const fresh: Group = { identity: identity ?? "", members: [item], gradeItems: new Set(item.gradeItemIds) };
+      const fresh: Group = {
+        identity: identity ?? "",
+        members: [item],
+        gradeItems: new Set(item.gradeItemIds),
+      };
       if (identity) groups.push(fresh);
       groupOf.set(item, fresh);
     }
