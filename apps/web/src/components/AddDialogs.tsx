@@ -1,4 +1,4 @@
-import type { Assessment, AssessmentKind, AssessmentState, CourseColor, CourseId, DueAt, IsoDate } from "@hayzen/contracts";
+import type { Assessment, AssessmentKind, AssessmentState, CategoryId, CourseColor, CourseId, DueAt, IsoDate } from "@hayzen/contracts";
 import { getLocalParts } from "@hayzen/core";
 import { AlertCircle, Check, ExternalLink, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -18,6 +18,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "~/c
 import { Textarea } from "~/components/ui/textarea";
 import { COURSE_COLOR, cx, makeDueAt, parseScoreInput, submittedLabel } from "~/lib/format";
 import { openExternal } from "~/lib/external";
+import { useRestoreFocusOnUnmount } from "~/lib/focus";
 import { errorMessage } from "~/rpc/client";
 import { useHayzen, useNow, useUi, type EditorRequest } from "~/state/store";
 import { DatePicker, TimeSelect } from "./controls";
@@ -62,10 +63,10 @@ function splitDue(due: DueAt | undefined, tz: string): { date: IsoDate | null; t
 
 function Field(props: { readonly label: string; readonly children: ReactNode; readonly className?: string }) {
   return (
-    <div className={cx("space-y-1", props.className)}>
+    <label className={cx("block space-y-1", props.className)}>
       <span className="block text-xs font-medium text-foreground">{props.label}</span>
       {props.children}
-    </div>
+    </label>
   );
 }
 
@@ -115,6 +116,7 @@ function DeleteButton({ label, onDelete, disabled }: { readonly label: string; r
 /** One dialog for creating and editing tasks and assessments, and for a course's own details. */
 export function AddDialogs() {
   const { addDialog, setAddDialog } = useUi();
+  useRestoreFocusOnUnmount();
   // Keep the last editor on screen while the dialog animates closed.
   const last = useRef<EditorRequest | null>(null);
   if (addDialog) last.current = addDialog;
@@ -158,6 +160,15 @@ function ItemEditor({ req, close }: { readonly req: Extract<EditorRequest, { kin
   const [date, setDate] = useState<IsoDate | null>(existingDue.date);
   const [time, setTime] = useState<string | null>(editing ? existingDue.time : isTask ? null : "23:59");
   const [weight, setWeight] = useState(assessment?.weight != null ? String(assessment.weight) : "");
+  const categories = courses.find((c) => c.id === courseId)?.grading?.categories ?? [];
+  const [categoryChoice, setCategoryChoice] = useState<string>(assessment ? (assessment.categoryId ?? "none") : "");
+  // Category-graded courses count an item only through its category, so a new one starts in the first.
+  const categoryId =
+    categories.length === 0 ? null : categoryChoice === "none" || categories.some((c) => c.id === categoryChoice) ? categoryChoice : categories[0]!.id;
+  const categoryOptions = [
+    ...(assessment && !assessment.categoryId ? [{ value: "none", label: "No category (not counted)" }] : []),
+    ...categories.map((c) => ({ value: c.id as string, label: `${c.name} · ${c.weight}%` })),
+  ];
   const [notes, setNotes] = useState(assessment?.notes ?? "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -211,6 +222,7 @@ function ItemEditor({ req, close }: { readonly req: Extract<EditorRequest, { kin
             due: due ?? null,
             notes: notes.trim(),
             ...(state !== assessment.state ? { state } : {}),
+            ...(categoryId && categoryId !== "none" && categoryId !== assessment.categoryId ? { categoryId: categoryId as CategoryId } : {}),
           })
         : mutate("assessment.create", {
             courseId: courseId as CourseId,
@@ -219,6 +231,7 @@ function ItemEditor({ req, close }: { readonly req: Extract<EditorRequest, { kin
             weight: w,
             ...(due ? { due } : {}),
             ...(notes.trim() ? { notes: notes.trim() } : {}),
+            ...(categoryId && categoryId !== "none" ? { categoryId: categoryId as CategoryId } : {}),
           }),
     );
   };
@@ -284,12 +297,23 @@ function ItemEditor({ req, close }: { readonly req: Extract<EditorRequest, { kin
             </div>
           )}
 
+          {!isTask && categoryId && (
+            <Field label="Counts toward">
+              <Choice
+                label="Grading category"
+                value={categoryId}
+                options={categoryOptions}
+                onChange={setCategoryChoice}
+              />
+            </Field>
+          )}
+
           <div className="grid grid-cols-[1fr_9rem] gap-3">
             <Field label="Due">
               <DatePicker label="Due date" value={date} onChange={setDate} today={today} />
             </Field>
             <Field label="Time">
-              <TimeSelect label="Due time" value={date ? time : null} onChange={setTime} />
+              <TimeSelect label="Due time" value={date ? time : null} onChange={setTime} disabled={!date} />
             </Field>
           </div>
 
