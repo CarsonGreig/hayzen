@@ -512,8 +512,33 @@ export async function syncUniversityAll(deps: {
               bannerExpiredMidSync = true;
             } else {
               const gradeTerms = parseBannerTermOptions(gradesTermRes.html).slice(0, 6);
-              for (const gt of gradeTerms) {
+              const cachedByTerm = new Map<string, TranscriptCourse[]>();
+              if (semester.origin === "real") {
+                for (const c of semester.transcript ?? []) {
+                  const arr = cachedByTerm.get(c.termCode) ?? [];
+                  arr.push(c);
+                  cachedByTerm.set(c.termCode, arr);
+                }
+              }
+              for (let idx = 0; idx < gradeTerms.length; idx++) {
+                const gt = gradeTerms[idx]!;
                 if (deps.signal?.aborted) break;
+                // Reuse already-synced older completed terms (keep the 2 most recent terms fresh).
+                const cached = idx >= 2 ? cachedByTerm.get(gt.code) : undefined;
+                if (
+                  cached &&
+                  cached.length > 0 &&
+                  cached.every(
+                    (c) =>
+                      c.finalGrade &&
+                      !/^(?:IP|IN\s*PROGRESS|DEF|INC|I|GNA|NR|CIP|CTN|T)$/i.test(
+                        c.finalGrade.trim(),
+                      ),
+                  )
+                ) {
+                  transcript.push(...cached);
+                  continue;
+                }
                 const grRes = await portal(gradesViewProc, {
                   method: "POST",
                   body: new URLSearchParams({ term_in: gt.code }).toString(),

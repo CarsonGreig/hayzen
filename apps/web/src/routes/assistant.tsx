@@ -32,7 +32,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { InlineError } from "~/components/bits";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -590,6 +590,91 @@ function EmptyState({
   );
 }
 
+const EMPTY_PROVIDERS: ReadonlyArray<ProviderConfig> = [];
+
+const CompletedMessages = memo(function CompletedMessages({
+  shown,
+  canMutate,
+  editingId,
+  lastUserIndex,
+  lastAssistantIndex,
+  materials,
+  fileUrl,
+  providers,
+  providerReady,
+  onStartEdit,
+  onRegenerate,
+  onSend,
+  onSaveProgress,
+}: {
+  readonly shown: ReadonlyArray<ChatMessage>;
+  readonly canMutate: boolean;
+  readonly editingId: string | null;
+  readonly lastUserIndex: number;
+  readonly lastAssistantIndex: number;
+  readonly materials: ReadonlyArray<import("@hayzen/contracts").CourseMaterial>;
+  readonly fileUrl: (sha256: string) => string | null;
+  readonly providers: ReadonlyArray<ProviderConfig>;
+  readonly providerReady: boolean | null;
+  readonly onStartEdit: (m: ChatMessage) => void;
+  readonly onRegenerate: (index: number) => void;
+  readonly onSend: (prompt: string) => void;
+  readonly onSaveProgress: (input: StudyRecord) => Promise<void>;
+}) {
+  const pdfUrlByMatId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const mat of materials) {
+      if (mat.sha256 && /\.pdf$/i.test(mat.fileName)) {
+        const url = fileUrl(mat.sha256);
+        if (url) map.set(mat.id, url);
+      }
+    }
+    return map;
+  }, [materials, fileUrl]);
+
+  const lookupUrl = useCallback((id: string) => pdfUrlByMatId.get(id) ?? null, [pdfUrlByMatId]);
+
+  return (
+    <>
+      {shown.map((m, i) => (
+        <li key={m.id}>
+          {m.role === "user" ? (
+            <UserMessage
+              content={m.content}
+              contextItems={m.contextItems}
+              onEdit={
+                canMutate && i === lastUserIndex && editingId !== m.id
+                  ? () => onStartEdit(m)
+                  : undefined
+              }
+            />
+          ) : (
+            <AssistantMessage
+              m={m}
+              lesson={
+                m.study
+                  ? {
+                      message: m,
+                      ask: onSend,
+                      url: lookupUrl,
+                      save: onSaveProgress,
+                    }
+                  : undefined
+              }
+              providers={providers}
+              onRegenerate={
+                canMutate && i === lastAssistantIndex && i === shown.length - 1 && providerReady
+                  ? () => onRegenerate(i)
+                  : undefined
+              }
+            />
+          )}
+        </li>
+      ))}
+    </>
+  );
+});
+
 function ThreadSkeleton({ visible }: { readonly visible: boolean }) {
   if (!visible) return <div className="h-full" aria-busy="true" />;
   return (
@@ -690,10 +775,13 @@ export default function AssistantPage() {
   const providerState = useProviders();
 
   const [messages, setMessages] = useState<ReadonlyArray<ChatMessage>>([]);
-  const saveProgress = async (input: StudyRecord) => {
-    const updated = await transport.call("study.record", input);
-    setMessages((list) => list.map((msg) => (msg.id === updated.id ? updated : msg)));
-  };
+  const saveProgress = useCallback(
+    async (input: StudyRecord) => {
+      const updated = await transport.call("study.record", input);
+      setMessages((list) => list.map((msg) => (msg.id === updated.id ? updated : msg)));
+    },
+    [transport],
+  );
   const [loadedThreadId, setLoadedThreadId] = useState<ThreadId | null>(null);
   const [showSkeleton, setShowSkeleton] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -908,7 +996,28 @@ export default function AssistantPage() {
         selected && EFFORTS[selected.id] ? providerState.prefs.efforts[selected.id] : undefined;
       let cancel: (() => void) | undefined;
       const ownsCancel = () => cancel !== undefined && cancelRef.current === cancel;
-      cancel = transport.stream(
+      // Coalesce high-frequency token deltas into one React state commit per animation frame (~60fps max).
+      let deltaBuf = "";
+      let deltaRaf = 0;
+      const dropPendingDelta = () => {
+        if (deltaRaf) {
+          cancelAnimationFrame(deltaRaf);
+          deltaRaf = 0;
+        }
+        deltaBuf = "";
+      };
+      const flushDelta = () => {
+        if (deltaRaf) {
+          cancelAnimationFrame(deltaRaf);
+          deltaRaf = 0;
+        }
+        if (!deltaBuf) return;
+        const chunk = deltaBuf;
+        deltaBuf = "";
+        if (!ownsCancel() || (streamThreadId && activeThreadRef.current !== streamThreadId)) return;
+        setTurn((t) => (t ? { ...t, text: t.text + chunk } : t));
+      };
+      const rawCancel = transport.stream(
         "chat.send",
         {
           prompt: text,
@@ -933,7 +1042,18 @@ export default function AssistantPage() {
             }
             if (evt.type === "done") recordAnswer();
             // Ignore late events if the user navigated to a different thread.
-            if (activeThreadRef.current !== streamThreadId) return;
+            if (activeThreadRef.current !== streamThreadId) {
+              dropPendingDelta();
+              return;
+            }
+            if (evt.type === "text-delta") {
+              deltaBuf += evt.delta;
+              if (!deltaRaf) {
+                deltaRaf = requestAnimationFrame(flushDelta);
+              }
+              return;
+            }
+            flushDelta();
             if (evt.type === "done") {
               setMessages((ms) => [
                 ...ms,
@@ -957,8 +1077,6 @@ export default function AssistantPage() {
             setTurn((t) => {
               if (!t) return t;
               switch (evt.type) {
-                case "text-delta":
-                  return { ...t, text: t.text + evt.delta };
                 case "tool-call":
                   return {
                     ...t,
@@ -986,6 +1104,7 @@ export default function AssistantPage() {
             });
           },
           onEnd: () => {
+            flushDelta();
             if (ownsCancel()) {
               window.clearTimeout(stopTimer.current);
               cancelRef.current = null;
@@ -1003,6 +1122,7 @@ export default function AssistantPage() {
             }
           },
           onError: (err) => {
+            flushDelta();
             if (ownsCancel()) {
               window.clearTimeout(stopTimer.current);
               cancelRef.current = null;
@@ -1015,6 +1135,10 @@ export default function AssistantPage() {
           },
         },
       );
+      cancel = () => {
+        dropPendingDelta();
+        rawCancel();
+      };
       cancelRef.current = cancel;
     },
     [
@@ -1089,10 +1213,12 @@ export default function AssistantPage() {
   const turnShowsUnanswered =
     turn !== null && unanswered !== null && unanswered.content.trim() === turn.prompt;
   const shown = turnShowsUnanswered ? messages.slice(0, -1) : messages;
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
   const lastUserIndex = shown.findLastIndex((m) => m.role === "user");
   const lastAssistantIndex = shown.findLastIndex((m) => m.role === "assistant");
 
-  const startEdit = (m: ChatMessage) => {
+  const startEdit = useCallback((m: ChatMessage) => {
     setEditing(m);
     setDraft(m.content);
     setHistory(PROMPT_HISTORY_IDLE);
@@ -1102,17 +1228,20 @@ export default function AssistantPage() {
       el.focus();
       el.setSelectionRange(el.value.length, el.value.length);
     });
-  };
+  }, []);
   const cancelEdit = () => {
     setEditing(null);
     setDraft("");
     inputRef.current?.focus();
   };
-  const regenerate = (answerIndex: number) => {
-    const question = shown[answerIndex - 1];
-    if (question?.role !== "user") return;
-    send(question.content, { replace: question, contextItems: question.contextItems });
-  };
+  const regenerate = useCallback(
+    (answerIndex: number) => {
+      const question = shownRef.current[answerIndex - 1];
+      if (question?.role !== "user") return;
+      send(question.content, { replace: question, contextItems: question.contextItems });
+    },
+    [send],
+  );
   const retry = (prompt: string, contextItems: ReadonlyArray<ChatContextItem>) => {
     send(prompt, { replace: unanswered ?? undefined, contextItems });
   };
@@ -1247,50 +1376,21 @@ export default function AssistantPage() {
             <EmptyState onStarter={send} blocked={blocked} />
           ) : (
             <ol className="mx-auto w-full max-w-(--chat-content-max-width) space-y-6 px-(--workspace-gutter-start) pb-6 pt-6">
-              {shown.map((m, i) => (
-                <li key={m.id}>
-                  {m.role === "user" ? (
-                    <UserMessage
-                      content={m.content}
-                      contextItems={m.contextItems}
-                      onEdit={
-                        !running && !turn && i === lastUserIndex && editing?.id !== m.id
-                          ? () => startEdit(m)
-                          : undefined
-                      }
-                    />
-                  ) : (
-                    <AssistantMessage
-                      m={m}
-                      lesson={
-                        m.study
-                          ? {
-                              message: m,
-                              ask: send,
-                              url: (id) => {
-                                const mat = materials.find((item) => item.id === id);
-                                return mat?.sha256 && /\.pdf$/i.test(mat.fileName)
-                                  ? fileUrl(mat.sha256)
-                                  : null;
-                              },
-                              save: saveProgress,
-                            }
-                          : undefined
-                      }
-                      providers={providerState.providers ?? []}
-                      onRegenerate={
-                        !running &&
-                        !turn &&
-                        i === lastAssistantIndex &&
-                        i === shown.length - 1 &&
-                        providerReady
-                          ? () => regenerate(i)
-                          : undefined
-                      }
-                    />
-                  )}
-                </li>
-              ))}
+              <CompletedMessages
+                shown={shown}
+                canMutate={!running && !turn}
+                editingId={editing?.id ?? null}
+                lastUserIndex={lastUserIndex}
+                lastAssistantIndex={lastAssistantIndex}
+                materials={materials}
+                fileUrl={fileUrl}
+                providers={providerState.providers ?? EMPTY_PROVIDERS}
+                providerReady={providerReady}
+                onStartEdit={startEdit}
+                onRegenerate={regenerate}
+                onSend={send}
+                onSaveProgress={saveProgress}
+              />
               {!turn && unanswered && (
                 <li className="flex gap-3">
                   <AssistantAvatar />
