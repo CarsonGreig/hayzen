@@ -62,6 +62,7 @@ import {
   archiveBeforeSisSync,
   archiveList,
   archivedMaterialByHash,
+  incomingCourseTerm,
   readArchive,
   readArchivePage,
   readArchiveStudy,
@@ -1131,6 +1132,7 @@ export class SqliteEngine {
 
   applyBrightspaceSync(payload: {
     universityId: UniversityId;
+    lmsDriver?: "canvas_lms";
     courses: ReadonlyArray<Course>;
     assessments: ReadonlyArray<Assessment>;
     announcements?: ReadonlyArray<Announcement> | undefined;
@@ -1143,18 +1145,21 @@ export class SqliteEngine {
     syncedAt: string;
   }): { coursesSynced: number; changesProposed: number; revision: number } {
     return this.runRealDbTransaction(() => {
-      const detectedTerm = archiveBeforeBrightspaceSync(
-        this.activeDb,
-        payload.courses,
-        payload.universityId,
-        payload.syncedAt,
-        this.getRevision(),
-      );
+      const shouldPruneBrightspace = payload.lmsDriver !== "canvas_lms";
+      const detectedTerm = shouldPruneBrightspace
+        ? archiveBeforeBrightspaceSync(
+            this.activeDb,
+            payload.courses,
+            payload.universityId,
+            payload.syncedAt,
+            this.getRevision(),
+          )
+        : incomingCourseTerm(payload.courses);
       const existingCourses = new Map(this.readAllJson<Course>("courses").map((c) => [c.id, c]));
 
       // Prune stale Brightspace-synced courses (old terms, clubs, previous retake attempts)
       // when a non-empty current-term course set arrives from Brightspace.
-      if (payload.courses.length > 0 && detectedTerm) {
+      if (shouldPruneBrightspace && payload.courses.length > 0 && detectedTerm) {
         const keepIds = new Set<string>(payload.courses.map((c) => c.id));
         const delCourse = this.activeDb.prepare("DELETE FROM courses WHERE id = ?");
         const delCourseAsmts = this.activeDb.prepare(
