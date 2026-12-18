@@ -21,7 +21,9 @@ import {
   Layers,
   Loader2,
   MessageSquarePlus,
+  Mic,
   Paperclip,
+  Play,
   Sparkles,
   StickyNote,
   Trash2,
@@ -65,6 +67,9 @@ import { errorMessage } from "~/rpc/client";
 import { useHayzen, useNow, useStudy, type SideTab } from "~/state/store";
 import { LassoLayer } from "./LassoLayer";
 import { MaterialIcon, materialMeta } from "./MaterialRow";
+
+import { useLectureAudio } from "./LectureAudio";
+import { formatAudioOffset } from "./lecture-capture";
 
 const QUICK_TAGS: ReadonlyArray<AnnotationTag> = ["key", "confused", "exam", "formula"];
 const AI_NOTES_KEY = "hayzen.sideView.aiNotes";
@@ -336,6 +341,8 @@ function AnnotationCard({
   onFocus,
   onDelete,
   onMakeCard,
+  audioCue,
+  onListen,
 }: {
   readonly ann: MaterialAnnotation;
   readonly material: CourseMaterial;
@@ -344,6 +351,8 @@ function AnnotationCard({
   readonly onFocus: () => void;
   readonly onDelete: () => void;
   readonly onMakeCard?: (() => void) | undefined;
+  readonly audioCue?: number | undefined;
+  readonly onListen?: (() => void) | undefined;
 }) {
   const attach = useAttachToAi();
   const now = useNow();
@@ -425,9 +434,27 @@ function AnnotationCard({
         <p className="mt-1 whitespace-pre-line text-muted-foreground">{ann.comment}</p>
       )}
       {ann.ocrText && !ann.comment && <p className="mt-1 text-muted-foreground">{ann.ocrText}</p>}
-      <p className="mt-1 text-[0.68rem] text-muted-foreground/70">
-        {relativeTime(ann.updatedAt, now)}
-      </p>
+      <div className="mt-1 flex items-center justify-between gap-1">
+        <p className="text-[0.68rem] text-muted-foreground/70">
+          {relativeTime(ann.updatedAt, now)}
+        </p>
+        {audioCue !== undefined && onListen && (
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            aria-label={`Listen from ${formatAudioOffset(audioCue)}`}
+            title={`Replay this part of the lecture from ${formatAudioOffset(audioCue)}`}
+            className="shrink-0 text-primary"
+            onClick={(e) => {
+              e.stopPropagation();
+              onListen();
+            }}
+          >
+            <Play className="size-3 fill-current" />
+            Replay <span className="font-mono tabular-nums">{formatAudioOffset(audioCue)}</span>
+          </Button>
+        )}
+      </div>
     </li>
   );
 }
@@ -459,9 +486,11 @@ type PageState =
 export function MaterialViewer({
   tab,
   showTitle = false,
+  visible: paneVisible = true,
 }: {
   readonly tab: SideTab;
   readonly showTitle?: boolean;
+  readonly visible?: boolean;
 }) {
   const { transport, semester, mode } = useHayzen();
   const {
@@ -495,6 +524,18 @@ export function MaterialViewer({
   }, [materialId, listed, transport]);
   const material = listed ?? (fetched?.id === materialId ? fetched : null);
   const course = semester?.courses.find((c) => c.id === material?.courseId);
+  const lectureAudio = useLectureAudio(
+    transport,
+    mode === "live" &&
+      semester?.origin === "real" &&
+      window.hayzen &&
+      material &&
+      !material.mimeType.startsWith("audio/") &&
+      material.mimeType !== "application/vnd.hayzen.link"
+      ? material.id
+      : undefined,
+    paneVisible,
+  );
 
   const page = Math.max(
     1,
@@ -733,7 +774,7 @@ export function MaterialViewer({
     setBusy(true);
     setActionError(null);
     try {
-      const res = await transport.call("annotations.upsert", {
+      const created = transport.call("annotations.upsert", {
         materialId: material.id,
         pageNumber: page,
         pageId: input.pageId ?? pageIdentityAt(material, page),
@@ -746,6 +787,8 @@ export function MaterialViewer({
         ...(input.comment ? { comment: input.comment } : {}),
         ...(input.rects && input.rects.length > 0 ? { rects: [...input.rects] } : {}),
       });
+      lectureAudio.mark(created);
+      const res = await created;
       upsertLocal(res.annotation);
       setFocusedId(res.annotation.id);
       window.getSelection()?.removeAllRanges();
@@ -1252,6 +1295,19 @@ export function MaterialViewer({
               ))}
             </div>
           )}
+          {lectureAudio.capability && (
+            <Button
+              size="icon-xs"
+              variant={lectureAudio.open ? "secondary" : "ghost-muted"}
+              aria-pressed={lectureAudio.open}
+              aria-label="Lecture audio"
+              title="Lecture audio"
+              disabled={lectureAudio.busy}
+              onClick={lectureAudio.toggle}
+            >
+              <Mic />
+            </Button>
+          )}
           {canLasso && (
             <Button
               size="icon-xs"
@@ -1317,6 +1373,7 @@ export function MaterialViewer({
           </Button>
         </div>
       </div>
+      {lectureAudio.panel}
 
       {material?.notebook && (
         <NotebookPageControls
@@ -1596,6 +1653,9 @@ export function MaterialViewer({
                     focused={focusedId === ann.id}
                     onFocus={() => focusAnnotation(ann.id)}
                     onDelete={() => void remove(ann.id)}
+                    audioCue={lectureAudio.cueFor(ann.id)}
+                    onListen={() => void lectureAudio.play(lectureAudio.cueFor(ann.id))}
+
                     onMakeCard={
                       ann.quote || ann.comment || ann.ocrText
                         ? () =>

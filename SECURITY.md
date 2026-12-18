@@ -101,3 +101,12 @@ The opt-in Moodle driver reads active courses and timeline events from the confi
 ## Encrypted academic snapshots
 
 The local `backup` CLI accepts only explicit files. A fixed versioned AES-256-GCM envelope authenticates the header and validates the SHA-256 inventory after authentication; the key is derived with asynchronous scrypt. It projects known academic fields instead of copying databases, settings, provider metadata or secret stores. Preview opens no workspace, creates no plaintext files, and never sends data over the network. See the [scope and limits](docs/user/academic-backups.md).
+
+### Lecture audio
+
+Lecture audio records only the desktop microphone, after the student starts it in a document.
+It does not use a remote speech service and stops when that document is hidden or the window
+loses focus. Audio and its note timestamps stay in a separate, non-HTTP-accessible local blob
+directory. Only the authenticated desktop app can retrieve these clips, not a paired device
+or an AI tool. Clips are not encrypted separately from the workspace. Deleting the clip
+leaves the original notes intact; deleting its document or resetting local data removes its bytes.
