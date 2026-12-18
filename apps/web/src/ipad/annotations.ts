@@ -8,6 +8,7 @@ import type {
 } from "@hayzen/contracts";
 import { HayzenRpcError } from "@hayzen/contracts/protocol";
 import { useCallback, useSyncExternalStore } from "react";
+import { COMPANION_OFFLINE_PURGED } from "./offline-notebook-vault";
 import { isUnavailable, type RpcTransport } from "~/rpc/client";
 
 type UpsertInput = RpcInput<"annotations.upsert">;
@@ -55,15 +56,42 @@ export class AnnotationSync {
   private flushing = false;
   /** The write the desktop is handling right now; it can't be taken back out of the queue. */
   private inFlight: QueueItem | null = null;
+  private forgotten = false;
+  private offStatus: (() => void) | undefined;
+  private readonly forgetSession = () => {
+    this.forgotten = true;
+    this.queue = [];
+    for (const [id, doc] of this.docs) {
+      doc.items.clear();
+      this.emit(id);
+    }
+    for (const l of this.queueListeners) l();
+  };
   private readonly queueListeners = new Set<() => void>();
 
-  constructor(private readonly transport: RpcTransport) {
-    transport.onStatus((s) => {
+  constructor(private readonly transport: RpcTransport) {}
+
+  start() {
+    if (this.offStatus) return;
+    this.offStatus = this.transport.onStatus((s) => {
       if (s.kind === "open") {
         void this.flush();
         for (const id of this.docs.keys()) void this.reload(id);
       }
     });
+    if (typeof window !== "undefined")
+      window.addEventListener(COMPANION_OFFLINE_PURGED, this.forgetSession);
+  }
+
+  close() {
+    this.offStatus?.();
+    this.offStatus = undefined;
+    if (typeof window !== "undefined")
+      window.removeEventListener(COMPANION_OFFLINE_PURGED, this.forgetSession);
+    for (const doc of this.docs.values()) {
+      doc.stop?.();
+      doc.stop = null;
+    }
   }
 
   get pending(): number {
@@ -126,6 +154,7 @@ export class AnnotationSync {
         "annotations.subscribe",
         { materialId: materialId as MaterialId },
         (op) => {
+          if (this.forgotten) return;
           if (op.opType === "delete") d.items.delete(op.annotationId);
           else if (op.annotation) d.items.set(op.annotation.id, op.annotation);
           this.emit(materialId);
@@ -146,6 +175,7 @@ export class AnnotationSync {
       const list = await this.transport.call("annotations.list", {
         materialId: materialId as MaterialId,
       });
+      if (this.forgotten) return;
       const d = this.doc(materialId);
       d.items = new Map(list.map((a) => [a.id, a]));
       // Writes still waiting for the desktop stay on the page.
@@ -213,6 +243,7 @@ export class AnnotationSync {
   }
 
   private persist(): void {
+    if (this.forgotten) return;
     try {
       localStorage.setItem(QUEUE_KEY, JSON.stringify(this.queue));
     } catch {
@@ -234,7 +265,7 @@ export class AnnotationSync {
           if (item.op === "upsert") {
             const res = await this.transport.call("annotations.upsert", item.params);
             const doc = this.docs.get(item.params.materialId);
-            if (doc && res?.annotation) {
+            if (!this.forgotten && doc && res?.annotation) {
               if (res.annotation.pageHidden) doc.items.delete(res.annotation.id);
               else doc.items.set(res.annotation.id, res.annotation);
               this.emit(item.params.materialId);

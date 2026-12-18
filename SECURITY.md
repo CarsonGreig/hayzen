@@ -80,6 +80,10 @@ The desktop server and collector validate the [same strict schema](packages/cont
 
 The official public Carleton and uOttawa policy pages are exact URL exceptions for research tabs. Wikimedia Commons is available for requested image searches. Search text reaches the public site. The assistant can request a local exam change for review. The university application and the local approval have separate effects.
 
+## Offline companion notebooks
+
+Pinning saves one notebook's title, page layout and visible student ink in the paired browser's IndexedDB. Anyone with access to that browser profile can read the local copy. The optional service worker caches only the app shell and its build assets. Replay requires a paired device, the original workspace generation and an unchanged page layout. Remote revocation takes effect on the device when it reconnects. Use **Forget this device** to clear local drafts before sharing a tablet.
+
 ## Desktop study browser (2026-12-12)
 
 Study tabs run sandboxed in Electron with no Node integration or app preload. The main process checks the IPC sender. Brightspace topic views use the university session and restrict top-level navigation to the campus origin. General browsing uses separate storage. Students can explicitly attach selected text or a short visible page excerpt to a chat. HTML files are indexed as plain text and are never executed on the application origin.
