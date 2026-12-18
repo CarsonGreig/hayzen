@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { AssessmentIdSchema, CourseIdSchema, ExamIdSchema, HttpUrlSchema } from "./domain.js";
-import { MAX_NOTEBOOK_PAGES, NOTEBOOK_MIME_TYPE } from "./protocol.js";
+import { CONTEXT_EXCERPT_MAX_CHARS, MAX_NOTEBOOK_PAGES, NOTEBOOK_MIME_TYPE } from "./protocol.js";
 
 export { MAX_NOTEBOOK_PAGES, NOTEBOOK_MIME_TYPE };
 
@@ -326,7 +326,7 @@ export const ChatContextItemSchema = z.object({
   annotationId: AnnotationIdSchema.optional(),
   assessmentId: AssessmentIdSchema.optional(),
   examId: ExamIdSchema.optional(),
-  excerpt: z.string().max(1000).optional(),
+  excerpt: z.string().max(CONTEXT_EXCERPT_MAX_CHARS).optional(),
   /** Only on a "selection": sent to the model with the turn, never stored with the message. */
   image: SelectionImageSchema.optional(),
 });

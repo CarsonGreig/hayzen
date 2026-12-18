@@ -21,7 +21,7 @@ import {
   universityLetterGrade,
   type MaterialCategory,
 } from "@hayzen/core";
-import { Link, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
   ArrowLeft,
   Ban,
@@ -48,6 +48,7 @@ import {
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { isManualAssessment } from "~/components/AddDialogs";
 import { EmptyNote, InlineError, PageHeader, Section, SourceChip } from "~/components/bits";
+import { useAttachToAi } from "~/components/chat/ComposerContextChips";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import { Slider } from "~/components/controls";
 import { Badge } from "~/components/ui/badge";
@@ -83,7 +84,7 @@ import {
   useGroupOpenState,
   useMaterialGroupMode,
 } from "~/components/sideview/MaterialRow";
-import { courseContextItem, setDragContext } from "~/lib/studyContext";
+import { courseContextItem, MAX_CONTEXT_ITEMS, setDragContext } from "~/lib/studyContext";
 import { toast } from "~/lib/toast";
 import { useHayzen, useNow, useSemester, useStudy, useUi } from "~/state/store";
 
@@ -1225,6 +1226,38 @@ export default function CourseDetailPage() {
   return <CourseDetail key={courseId} courseId={courseId} />;
 }
 
+/** Click and drag both attach this exact course, never a prewritten message. */
+function AskAboutCourse({ course }: { readonly course: Course }) {
+  const attach = useAttachToAi();
+  const navigate = useNavigate();
+  const { composerContext } = useStudy();
+  const item = courseContextItem(course);
+  const ask = () => {
+    if (!attach(item)) {
+      toast({
+        tone: "error",
+        message: `${course.code} wasn't added. Remove one of the ${MAX_CONTEXT_ITEMS} attachments first.`,
+        action: { label: "Review draft", run: () => navigate({ to: "/ask", search: {} }) },
+      });
+    } else if (composerContext.some((chip) => chip.courseId && chip.courseId !== course.id)) {
+      toast({
+        message: "Your draft includes another course. Check the attachments before sending.",
+      });
+    }
+  };
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      onClick={ask}
+      draggable
+      onDragStart={(e) => setDragContext(e, item)}
+    >
+      <Sparkles size={13} /> Ask about {course.code}
+    </Button>
+  );
+}
+
 function CourseDetail({ courseId }: { readonly courseId: string }) {
   const semester = useSemester();
   const now = useNow();
@@ -1376,18 +1409,7 @@ function CourseDetail({ courseId }: { readonly courseId: string }) {
               >
                 <Pencil />
               </Button>
-              <Link
-                to="/ask"
-                search={{
-                  q: `Give me a status report on ${course.code}: where I stand, what's next, and what I need on the rest.`,
-                  send: true,
-                }}
-                className={buttonVariants({ size: "sm", variant: "outline" })}
-                draggable
-                onDragStart={(e) => setDragContext(e, courseContextItem(course))}
-              >
-                <Sparkles size={13} /> Ask about {course.code}
-              </Link>
+              <AskAboutCourse course={course} />
             </div>
             {s.currentPercent !== null ? (
               <div className="text-right">

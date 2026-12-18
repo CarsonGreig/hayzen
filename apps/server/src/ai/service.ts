@@ -1,4 +1,5 @@
 import { conversationHistory } from "./history.js";
+import { validateMaterialCitations } from "./material-citations.js";
 import { lessonContext, parseLesson, rememberPages } from "./study.js";
 import { randomUUID } from "node:crypto";
 import type {
@@ -27,7 +28,6 @@ import { compactToolSchema } from "../tools/exposure.js";
 import { createChatGptOAuth, type ChatGptOAuth } from "./chatgpt-oauth.js";
 import {
   parseCliToolCall,
-  buildSemesterContext,
   isLocalCliProvider,
   streamLocalCliChat,
   streamNativeCodex,
@@ -225,6 +225,7 @@ function toolJsonSchema(schema: z.ZodType): Record<string, unknown> {
 async function buildAttachedContextBlock(
   items: ReadonlyArray<ChatContextItem> | undefined,
   store: SemesterStore,
+  evidencePages: Set<string>,
 ): Promise<string> {
   if (!items || items.length === 0) return "";
   const rendered = await Promise.all(
@@ -246,6 +247,7 @@ async function buildAttachedContextBlock(
           `- Material ${item.label} (materialId=${item.materialId}, page=${page})`,
         ];
         for (const p of pages) {
+          if (p.textContent.trim()) evidencePages.add(item.materialId + ":" + p.pageNumber);
           lines.push(
             `  [M:${item.materialId}:p${p.pageNumber}] ${p.heading ? p.heading + ": " : ""}${p.textContent.slice(0, 1400)}`,
           );
@@ -266,11 +268,16 @@ async function buildAttachedContextBlock(
         const lines: string[] = [
           `- Area the student circled on ${item.label}${item.materialId ? ` [M:${item.materialId}:p${page}]` : ""}${item.image ? " (a picture of it is attached: read any handwriting in it)" : ""}`,
         ];
-        if (item.excerpt) lines.push(`  Printed text inside it: "${item.excerpt}"`);
+        if (item.excerpt) {
+          if (item.materialId) evidencePages.add(item.materialId + ":" + page);
+          lines.push(`  Printed text inside it: "${item.excerpt}"`);
+        }
         if (item.materialId && typeof store.readMaterialPages === "function") {
           const [rest] = await store.readMaterialPages(item.materialId, page, page).catch(() => []);
-          if (rest?.textContent)
+          if (rest?.textContent.trim()) {
+            evidencePages.add(item.materialId + ":" + rest.pageNumber);
             lines.push(`  The rest of that page, for context: ${rest.textContent.slice(0, 1200)}`);
+          }
         }
         return lines;
       }
@@ -421,7 +428,12 @@ export function createAiService(deps: AiServiceDeps): AiService {
 
   async function resolveSpec(id: AiProviderId, modelOverride?: string): Promise<ModelSpec> {
     const meta = await readMeta(id);
-    const model = modelOverride?.trim() || meta.model;
+    const requested = modelOverride?.trim() || meta.model;
+    // Older composer preferences can outlast a provider's documented migration.
+    const model =
+      id === "gemini" && requested === "gemini-2.5-flash"
+        ? PROVIDER_CATALOG.gemini.defaultModel
+        : requested;
     if (id === "chatgpt_oauth") {
       const session = account;
       const catalog = session.last?.ok ? session.last : await chatGptModels(session);
@@ -700,6 +712,7 @@ export function createAiService(deps: AiServiceDeps): AiService {
             invalid.has(id) ? "" : m,
           )
         : text;
+      const checkedPages = validateMaterialCitations(content, pages);
       for (const sourceId of verifiedSourceIds) {
         yield { type: "citation", threadId, sourceId };
       }
@@ -707,10 +720,10 @@ export function createAiService(deps: AiServiceDeps): AiService {
         id: assistantId,
         threadId,
         role: "assistant",
-        ...parseLesson(content, pages, history),
+        ...parseLesson(checkedPages.content, pages, history),
         usage,
         verifiedSourceIds: [...verifiedSourceIds],
-        unverifiedClaims: invalid.size > 0,
+        unverifiedClaims: invalid.size > 0 || checkedPages.hasUnverified,
         toolCalls,
         proposedChangeIds,
         contextItems: [],
@@ -733,16 +746,9 @@ export function createAiService(deps: AiServiceDeps): AiService {
       const [spec, settings, attachedContext] = await Promise.all([
         resolveSpec(providerId, input.model),
         turnStore.getSettings(),
-        buildAttachedContextBlock(input.contextItems, turnStore),
+        buildAttachedContextBlock(input.contextItems, turnStore, pages),
       ]);
       model = spec.model;
-      for (const item of input.contextItems?.slice(0, 8) ?? []) {
-        if (
-          item.materialId &&
-          (item.kind === "material" || item.kind === "material_page" || item.kind === "selection")
-        )
-          pages.add(item.materialId + ":" + (item.pageNumber ?? 1));
-      }
       const images = selectionImages(input.contextItems);
       const nativeCodex = providerId === "codex_cli" && (await codexNativeAvailable());
       const cliImages = nativeCodex
@@ -891,11 +897,10 @@ export function createAiService(deps: AiServiceDeps): AiService {
           }
         }
       } else if (isLocalCliProvider(providerId)) {
-        const { contextText, sourceIds } =
-          lesson || history.length
-            ? { contextText: "Use Hayzen tools for current course data.", sourceIds: [] }
-            : await buildSemesterContext(turnStore);
-        for (const sid of sourceIds) allowedSourceIds.add(sid);
+        // Keep every provider on the same evidence path. Don't preload unrelated grades,
+        // transcript, notes or holds into a new chat; fetch only what the question needs.
+        const contextText =
+          "Use Hayzen tools for current course data relevant to the student's question.";
         const tools = available.map((t) => ({
           name: t.name,
           description: t.description,
@@ -1098,6 +1103,9 @@ export function createAiService(deps: AiServiceDeps): AiService {
               break;
             }
             case "finish-step": {
+              // The API can resolve an alias or route to a newer model.
+              const servedModel = part.response.modelId.trim();
+              if (servedModel && servedModel.length <= 160) model = servedModel;
               if (part.usage.inputTokens != null)
                 usage.input = (usage.input ?? 0) + part.usage.inputTokens;
               if (part.usage.outputTokens != null)
