@@ -38,6 +38,8 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { QuoteCandidateReview } from "~/components/annotations/QuoteCandidateReview";
+import { pageStrokeWidth, projectPageRect } from "~/lib/page-annotation-geometry";
 import { useAttachToAi } from "~/components/chat/ComposerContextChips";
 import { CourseTag } from "~/components/bits";
 import { Button } from "~/components/ui/button";
@@ -291,9 +293,10 @@ function InkOverlay({
   }> = [];
   if (showRects)
     for (const a of annotations)
-      a.rects.forEach((r, i) =>
-        rects.push({ key: `${a.id}:r${i}`, rect: r, fill: toneOf(a).stroke }),
-      );
+      a.rects.forEach((r, i) => {
+        const rect = projectPageRect(r, 1, 1);
+        if (rect) rects.push({ key: `${a.id}:r${i}`, rect, fill: toneOf(a).stroke });
+      });
   if (strokes.length === 0 && rects.length === 0) return null;
   return (
     <svg
@@ -320,7 +323,7 @@ function InkOverlay({
           fill="none"
           stroke={stroke.color}
           strokeOpacity={0.85}
-          strokeWidth={Math.max(1, stroke.width * Math.max(width, 1))}
+          strokeWidth={pageStrokeWidth(stroke.width, width)}
           strokeLinecap="round"
           strokeLinejoin="round"
           vectorEffect="non-scaling-stroke"
@@ -434,6 +437,7 @@ function AnnotationCard({
         <p className="mt-1 whitespace-pre-line text-muted-foreground">{ann.comment}</p>
       )}
       {ann.ocrText && !ann.comment && <p className="mt-1 text-muted-foreground">{ann.ocrText}</p>}
+      <QuoteCandidateReview material={material} ann={ann} />
       <div className="mt-1 flex items-center justify-between gap-1">
         <p className="text-[0.68rem] text-muted-foreground/70">
           {relativeTime(ann.updatedAt, now)}
