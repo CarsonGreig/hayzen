@@ -27,7 +27,12 @@ import {
   type UniversityId,
 } from "@hayzen/contracts";
 import type { AiService, BrightspaceBridge, SemesterStore, SecretStore } from "../interfaces.js";
-import { getUniversity, listUniversitySummaries, semesterCalendarFile } from "@hayzen/core";
+import {
+  getUniversity,
+  isBrightspaceLms,
+  listUniversitySummaries,
+  semesterCalendarFile,
+} from "@hayzen/core";
 import { syncUniversityAll } from "../connectors/university-sync.js";
 import type { BrightspaceService } from "../brightspace/sync.js";
 import { handleMcpHttpRequest } from "../mcp/mcp-http.js";
@@ -820,7 +825,7 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
           const sync = () => brightspace.syncNow(universityId, controller.signal);
           await (brightspace.runExclusiveOperation?.(sync) ?? sync());
         }
-        if (dataDir && getUniversity(universityId).lms?.driver !== "canvas_lms") {
+        if (dataDir && isBrightspaceLms(getUniversity(universityId))) {
           await prefetchBrightspacePdfs(dataDir, store, bridge, universityId, controller.signal);
         }
       } catch {

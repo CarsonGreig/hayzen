@@ -90,6 +90,10 @@ Chat research runs in separate, ephemeral tabs scoped to one thread. Only approv
 
 Continuing a thread began sharing selected tool summaries, prior attachment labels and text excerpts, and visible study questions with the selected provider, including after a provider switch. Cropped images remained limited to the original turn. The history builder excluded browser requests and quiz answer keys. Prior references did not grant citation permissions on later turns.
 
+### Moodle
+
+The opt-in Moodle driver reads active courses and timeline events from the configured HTTPS dashboard. A script in an isolated world uses the current session for two allowlisted same-origin AJAX calls. It rejects redirects, caps each response at 4 MiB and keeps the session key inside the university window. Hayzen does not request a separate Moodle token.
+
 ## Encrypted academic snapshots
 
 The local `backup` CLI accepts only explicit files. A fixed versioned AES-256-GCM envelope authenticates the header and validates the SHA-256 inventory after authentication; the key is derived with asynchronous scrypt. It projects known academic fields instead of copying databases, settings, provider metadata or secret stores. Preview opens no workspace, creates no plaintext files, and never sends data over the network. See the [scope and limits](docs/user/academic-backups.md).
