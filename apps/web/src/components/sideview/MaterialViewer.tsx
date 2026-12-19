@@ -41,8 +41,9 @@ import {
 import { QuoteCandidateReview } from "~/components/annotations/QuoteCandidateReview";
 import { pageStrokeWidth, projectPageRect } from "~/lib/page-annotation-geometry";
 import { useAttachToAi } from "~/components/chat/ComposerContextChips";
-import { CourseTag } from "~/components/bits";
+import { CourseTag, MOD_KEY } from "~/components/bits";
 import { Button } from "~/components/ui/button";
+import { notifyFlashcardsChanged } from "~/lib/flashcardEvents";
 import { cx, relativeTime } from "~/lib/format";
 import {
   ANNOTATION_TONE,
@@ -65,7 +66,7 @@ import { NOTEBOOK_ASPECT, paperBackground } from "~/lib/paper";
 import { pageAspect, PdfPage, usePdfPage } from "~/pdf/PdfPage";
 import { pageTextRuns } from "~/pdf/pdfjs";
 import { usePdfDocument } from "~/pdf/usePdfDocument";
-import { errorMessage } from "~/rpc/client";
+import { errorMessage, type RpcTransport } from "~/rpc/client";
 import { useHayzen, useNow, useStudy, type SideTab } from "~/state/store";
 import { LassoLayer } from "./LassoLayer";
 import { MaterialIcon, materialMeta } from "./MaterialRow";
@@ -105,6 +106,149 @@ function toneOf(a: Pick<MaterialAnnotation, "color" | "layer">) {
 }
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
+
+export interface NoteDraft {
+  readonly text: string;
+  readonly tag: AnnotationTag;
+  readonly quote?: string;
+  readonly pageId?: NotebookPageId | undefined;
+}
+
+export function NoteComposer({
+  note,
+  page,
+  busy,
+  onChange,
+  onCancel,
+  onSubmit,
+}: {
+  readonly note: NoteDraft;
+  readonly page: number;
+  readonly busy: boolean;
+  readonly onChange: (next: NoteDraft) => void;
+  readonly onCancel: () => void;
+  readonly onSubmit: () => void;
+}) {
+  return (
+    <form
+      className="mx-2.5 mb-2 flex-none rounded-lg border border-border bg-card p-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!note.text.trim() && !note.quote) return;
+        onSubmit();
+      }}
+    >
+      {note.quote && (
+        <p className="mb-1.5 line-clamp-2 text-xs italic text-muted-foreground">“{note.quote}”</p>
+      )}
+      <textarea
+        autoFocus
+        rows={2}
+        value={note.text}
+        maxLength={8000}
+        onChange={(e) => onChange({ ...note, text: e.target.value })}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") onCancel();
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit();
+        }}
+        placeholder={`Margin note on page ${page}…`}
+        className="block w-full resize-none bg-transparent text-xs leading-relaxed outline-none placeholder:text-muted-foreground"
+      />
+      <div className="mt-1.5 flex flex-wrap items-center gap-1" data-note-tags>
+        {(["key", "confused", "exam", "formula", "note"] as const).map((tag) => (
+          <button
+            key={tag}
+            type="button"
+            aria-pressed={note.tag === tag}
+            onClick={() => onChange({ ...note, tag })}
+            className={cx(
+              "flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[0.68rem] transition-colors",
+              note.tag === tag
+                ? "bg-accent text-foreground"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <span className={cx("size-1.5 rounded-full", ANNOTATION_TONE[TAG_COLOR[tag]].dot)} />
+            {TAG_LABEL[tag]}
+          </button>
+        ))}
+      </div>
+      <div className="mt-2 flex items-center justify-end gap-1" data-note-actions>
+        <span className="mr-auto text-[0.68rem] text-muted-foreground/70">{MOD_KEY}+Enter</span>
+        <Button type="button" size="xs" variant="ghost-muted" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" size="xs" disabled={busy || (!note.text.trim() && !note.quote)}>
+          Save
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+export function AiNotesToggle({
+  aiCount,
+  showAi,
+  onToggle,
+}: {
+  readonly aiCount: number;
+  readonly showAi: boolean;
+  readonly onToggle: () => void;
+}) {
+  if (aiCount === 0) return null;
+  return (
+    <Button
+      size="xs"
+      variant={showAi ? "secondary" : "ghost-muted"}
+      aria-pressed={showAi}
+      aria-label={showAi ? "Hide AI notes" : "Show AI notes"}
+      onClick={onToggle}
+      title={showAi ? "Hide notes written by Hayzen's AI" : "Show notes written by Hayzen's AI"}
+    >
+      <Sparkles className={showAi ? "text-fuchsia-500" : undefined} />
+      <span>AI</span>
+      <span className="tabular-nums">{aiCount}</span>
+    </Button>
+  );
+}
+
+export function AnnotationTagFilter({
+  tagFilter,
+  onChange,
+}: {
+  readonly tagFilter: AnnotationTag | null;
+  readonly onChange: (next: AnnotationTag | null) => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label="Filter annotations by tag"
+      className="flex flex-wrap items-center gap-1"
+    >
+      {QUICK_TAGS.map((tag) => (
+        <button
+          key={tag}
+          type="button"
+          aria-pressed={tagFilter === tag}
+          onClick={() => onChange(tagFilter === tag ? null : tag)}
+          title={tagFilter === tag ? `Clear ${TAG_LABEL[tag]} filter` : `Only ${TAG_LABEL[tag]}`}
+          className={cx(
+            "flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[0.68rem] transition-colors",
+            tagFilter === tag
+              ? "bg-accent text-foreground ring-1 ring-inset ring-border"
+              : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+          )}
+        >
+          <span
+            aria-hidden="true"
+            className={cx("size-1.5 rounded-full", ANNOTATION_TONE[TAG_COLOR[tag]].dot)}
+          />
+          {TAG_LABEL[tag]}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 const isBareInk = (a: MaterialAnnotation) =>
   a.kind === "ink" && !a.quote && !a.comment && !a.ocrText;
@@ -466,12 +610,37 @@ function AnnotationCard({
 // ═════════════════════════════════════════════════════════════════════════════
 // Viewer
 // ═════════════════════════════════════════════════════════════════════════════
-interface CardDraft {
+export interface CardDraft {
   readonly front: string;
   readonly back: string;
   readonly pageNumber: number;
   readonly annotationId?: MaterialAnnotation["id"];
   readonly tag?: AnnotationTag;
+}
+
+export async function createMaterialFlashcard(
+  transport: Pick<RpcTransport, "call">,
+  material: Pick<CourseMaterial, "id" | "courseId">,
+  draft: CardDraft,
+): Promise<boolean> {
+  const front = draft.front.trim();
+  const back = draft.back.trim();
+  if (!front || !back) return false;
+  await transport.call("flashcards.create", {
+    cards: [
+      {
+        materialId: material.id,
+        pageNumber: draft.pageNumber,
+        front,
+        back,
+        ...(material.courseId ? { courseId: material.courseId } : {}),
+        ...(draft.annotationId ? { annotationId: draft.annotationId } : {}),
+        ...(draft.tag && draft.tag !== "note" ? { tags: [draft.tag] } : {}),
+      },
+    ],
+  });
+  notifyFlashcardsChanged();
+  return true;
 }
 
 interface SelectionDraft {
@@ -637,27 +806,23 @@ export function MaterialViewer({
       // ignore
     }
   };
+  const baseAnnotations = useMemo(
+    () => (material?.notebook ? visibleNotebookAnnotations(material, annotations) : annotations),
+    [annotations, material],
+  );
   const visible = useMemo(
-    () =>
-      (material?.notebook ? visibleNotebookAnnotations(material, annotations) : annotations).filter(
-        (a) => showAi || a.layer !== "ai",
-      ),
-    [annotations, showAi, material],
+    () => baseAnnotations.filter((a) => showAi || a.layer !== "ai"),
+    [baseAnnotations, showAi],
   );
   const onPage = useMemo(() => visible.filter((a) => a.pageNumber === page), [visible, page]);
-  const aiCount = annotations.filter((a) => a.layer === "ai").length;
+  const aiCount = baseAnnotations.filter((a) => a.layer === "ai").length;
 
   // ── Focus / selection / notes ──
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [scope, setScope] = useState<"page" | "all">("page");
   const [tagFilter, setTagFilter] = useState<AnnotationTag | null>(null);
   const [selection, setSelection] = useState<SelectionDraft | null>(null);
-  const [note, setNote] = useState<{
-    readonly text: string;
-    readonly tag: AnnotationTag;
-    readonly quote?: string;
-    readonly pageId?: NotebookPageId | undefined;
-  } | null>(null);
+  const [note, setNote] = useState<NoteDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const [card, setCard] = useState<CardDraft | null>(null);
   const [cardSaved, setCardSaved] = useState(false);
@@ -854,25 +1019,11 @@ export function MaterialViewer({
 
   const saveCard = async (draft: CardDraft) => {
     if (!material) return;
-    const front = draft.front.trim();
-    const back = draft.back.trim();
-    if (!front || !back) return;
+    if (!draft.front.trim() || !draft.back.trim()) return;
     setBusy(true);
     setActionError(null);
     try {
-      await transport.call("flashcards.create", {
-        cards: [
-          {
-            materialId: material.id,
-            pageNumber: draft.pageNumber,
-            front,
-            back,
-            ...(material.courseId ? { courseId: material.courseId } : {}),
-            ...(draft.annotationId ? { annotationId: draft.annotationId } : {}),
-            ...(draft.tag && draft.tag !== "note" ? { tags: [draft.tag] } : {}),
-          },
-        ],
-      });
+      await createMaterialFlashcard(transport, material, draft);
       setCard(null);
       setCardSaved(true);
     } catch (err) {
@@ -1324,19 +1475,7 @@ export function MaterialViewer({
               <LassoSelect />
             </Button>
           )}
-          <Button
-            size="xs"
-            variant={showAi ? "secondary" : "ghost-muted"}
-            aria-pressed={showAi}
-            aria-label="Show AI notes"
-            onClick={() => setShowAi(!showAi)}
-            title={
-              showAi ? "Hide notes written by Hayzen's AI" : "Show notes written by Hayzen's AI"
-            }
-          >
-            <Sparkles className={showAi ? "text-fuchsia-500" : undefined} />
-            {aiCount > 0 && <span className="tabular-nums">{aiCount}</span>}
-          </Button>
+          <AiNotesToggle aiCount={aiCount} showAi={showAi} onToggle={() => setShowAi(!showAi)} />
           <Button
             size="xs"
             variant={panelOpen ? "secondary" : "ghost-muted"}
@@ -1430,71 +1569,56 @@ export function MaterialViewer({
             aria-label="Annotations"
             className="flex max-h-[42%] min-h-0 flex-none flex-col border-t border-border/70 bg-background @3xl:max-h-none @3xl:w-[300px] @3xl:border-l @3xl:border-t-0"
           >
-            <div className="flex flex-none flex-wrap items-center gap-1 px-2.5 pb-1.5 pt-2">
-              <div
-                role="radiogroup"
-                aria-label="Annotation scope"
-                className="flex items-center rounded-md bg-muted/60 p-0.5 text-xs"
-              >
-                {(["page", "all"] as const).map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    role="radio"
-                    aria-checked={scope === s}
-                    onClick={() => setScope(s)}
-                    className={cx(
-                      "h-5 cursor-pointer rounded-[5px] px-2 tabular-nums transition-colors",
-                      scope === s
-                        ? "bg-background text-foreground shadow-xs/5"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {s === "page"
-                      ? `This page ${onPage.filter((a) => !isBareInk(a)).length}`
-                      : `All ${visible.filter((a) => !isBareInk(a)).length}`}
-                  </button>
-                ))}
+            <div className="flex flex-none flex-col gap-1.5 px-2.5 pb-1.5 pt-2">
+              <div className="flex items-center gap-1">
+                <div
+                  role="radiogroup"
+                  aria-label="Annotation scope"
+                  className="flex items-center rounded-md bg-muted/60 p-0.5 text-xs"
+                >
+                  {(["page", "all"] as const).map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      role="radio"
+                      aria-checked={scope === s}
+                      onClick={() => setScope(s)}
+                      className={cx(
+                        "h-5 cursor-pointer rounded-[5px] px-2 tabular-nums transition-colors",
+                        scope === s
+                          ? "bg-background text-foreground shadow-xs/5"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {s === "page"
+                        ? `This page ${onPage.filter((a) => !isBareInk(a)).length}`
+                        : `All ${visible.filter((a) => !isBareInk(a)).length}`}
+                    </button>
+                  ))}
+                </div>
+                <Button
+                  size="xs"
+                  variant="ghost-muted"
+                  className="ml-auto"
+                  onClick={() =>
+                    setNote({ text: "", tag: "note", pageId: pageIdentityAt(material, page) })
+                  }
+                  disabled={needsDownload}
+                >
+                  <MessageSquarePlus /> Note
+                </Button>
               </div>
-              <div className="flex items-center gap-0.5">
-                {QUICK_TAGS.map((tag) => (
-                  <button
-                    key={tag}
-                    type="button"
-                    aria-pressed={tagFilter === tag}
-                    onClick={() => setTagFilter((t) => (t === tag ? null : tag))}
-                    title={`Only ${TAG_LABEL[tag]}`}
-                    className={cx(
-                      "flex size-5 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent",
-                      tagFilter === tag && "bg-accent ring-1 ring-inset ring-border",
-                    )}
-                  >
-                    <span
-                      className={cx("size-2 rounded-full", ANNOTATION_TONE[TAG_COLOR[tag]].dot)}
-                    />
-                    <span className="sr-only">{TAG_LABEL[tag]}</span>
-                  </button>
-                ))}
-              </div>
-              <Button
-                size="xs"
-                variant="ghost-muted"
-                className="ml-auto"
-                onClick={() =>
-                  setNote({ text: "", tag: "note", pageId: pageIdentityAt(material, page) })
-                }
-                disabled={needsDownload}
-              >
-                <MessageSquarePlus /> Note
-              </Button>
+              <AnnotationTagFilter tagFilter={tagFilter} onChange={setTagFilter} />
             </div>
 
             {note && (
-              <form
-                className="mx-2.5 mb-2 flex-none rounded-lg border border-border bg-card p-2"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!note.text.trim() && !note.quote) return;
+              <NoteComposer
+                note={note}
+                page={page}
+                busy={busy}
+                onChange={setNote}
+                onCancel={() => setNote(null)}
+                onSubmit={() => {
                   void save({
                     kind: note.quote ? "highlight" : "note",
                     tag: note.tag,
@@ -1503,64 +1627,7 @@ export function MaterialViewer({
                     ...(note.text.trim() ? { comment: note.text.trim() } : {}),
                   });
                 }}
-              >
-                {note.quote && (
-                  <p className="mb-1.5 line-clamp-2 text-xs italic text-muted-foreground">
-                    “{note.quote}”
-                  </p>
-                )}
-                <textarea
-                  autoFocus
-                  rows={2}
-                  value={note.text}
-                  maxLength={8000}
-                  onChange={(e) => setNote({ ...note, text: e.target.value })}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") setNote(null);
-                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey))
-                      e.currentTarget.form?.requestSubmit();
-                  }}
-                  placeholder={`Margin note on page ${page}…`}
-                  className="block w-full resize-none bg-transparent text-xs leading-relaxed outline-none placeholder:text-muted-foreground"
-                />
-                <div className="mt-1.5 flex items-center gap-1">
-                  {(["key", "confused", "exam", "formula", "note"] as const).map((tag) => (
-                    <button
-                      key={tag}
-                      type="button"
-                      aria-pressed={note.tag === tag}
-                      onClick={() => setNote({ ...note, tag })}
-                      className={cx(
-                        "flex h-5 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[0.68rem] transition-colors",
-                        note.tag === tag
-                          ? "bg-accent text-foreground"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      <span
-                        className={cx("size-1.5 rounded-full", ANNOTATION_TONE[TAG_COLOR[tag]].dot)}
-                      />
-                      {TAG_LABEL[tag]}
-                    </button>
-                  ))}
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost-muted"
-                    className="ml-auto"
-                    onClick={() => setNote(null)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="submit"
-                    size="xs"
-                    disabled={busy || (!note.text.trim() && !note.quote)}
-                  >
-                    Save
-                  </Button>
-                </div>
-              </form>
+              />
             )}
 
             {card && (

@@ -1179,6 +1179,12 @@ const PROVIDER_BLURB: Partial<Record<AiProviderId, string>> = {
     "Use a Google AI Studio key. Eligible Gemini API models have a free tier with separate limits.",
 };
 
+export function providerModelSubtitle(model: string): string | null {
+  const friendly = modelFullName(model);
+  if (!friendly || friendly.toLowerCase() === "default model") return null;
+  return friendly;
+}
+
 function ProviderCard({
   p,
   onChanged,
@@ -1277,6 +1283,7 @@ function ProviderCard({
 
   const modelOptions =
     models?.length && !customModel ? [...new Set([model, ...models].filter(Boolean))] : null;
+  const modelSubtitle = providerModelSubtitle(model);
   const modelHint =
     p.id === "agy_cli"
       ? "Use the provider default or paste an exact ID from agy models."
@@ -1361,7 +1368,7 @@ function ProviderCard({
                 </Select>
               ) : (
                 <>
-                  <p className="text-sm text-foreground">{modelFullName(model)}</p>
+                  {modelSubtitle && <p className="text-sm text-foreground">{modelSubtitle}</p>}
                   <Input
                     aria-label="Exact model ID"
                     size="sm"
@@ -1627,6 +1634,7 @@ function DevicesGroup() {
   const [justPairedName, setJustPairedName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [lanBusy, setLanBusy] = useState(false);
+  const [lanConfirmOpen, setLanConfirmOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(() => Date.now());
@@ -1635,6 +1643,7 @@ function DevicesGroup() {
   const aliveRef = useRef(true);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const knownDeviceIdsRef = useRef<Set<string>>(new Set());
+  const showQrButtonRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     aliveRef.current = true;
     return () => {
@@ -1729,6 +1738,14 @@ function DevicesGroup() {
     }
   };
 
+  const requestQrCode = () => {
+    if (!lanStatus?.lanEnabled && lanStatus?.lanTransport !== "https") {
+      setLanConfirmOpen(true);
+      return;
+    }
+    void showQrCode();
+  };
+
   const toggleLan = async (enabled: boolean) => {
     if (!transport.httpJson) return;
     setLanBusy(true);
@@ -1794,7 +1811,13 @@ function DevicesGroup() {
           title="Pair an iPad or tablet"
           description="Scan a QR code with the iPad Camera, then add Hayzen to the Home Screen for a full-screen Apple Pencil notebook. No App Store or cloud needed."
           control={
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => void showQrCode()}>
+            <Button
+              ref={showQrButtonRef}
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={requestQrCode}
+            >
               {busy ? <Spinner /> : <QrCodeIcon />}
               {grant ? "New QR code" : "Show QR code"}
             </Button>
@@ -1904,6 +1927,16 @@ function DevicesGroup() {
                     <Button size="xs" variant="ghost" onClick={() => setGrant(null)}>
                       Hide
                     </Button>
+                    {lanStatus?.lanEnabled && devices.length === 0 && (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={lanBusy}
+                        onClick={() => void toggleLan(false)}
+                      >
+                        Turn off Wi-Fi
+                      </Button>
+                    )}
                     <span className="ml-auto text-[0.68rem] text-muted-foreground">
                       Code:{" "}
                       <code className="rounded bg-card px-1.5 py-0.5 font-mono text-foreground ring-1 ring-border">
@@ -1942,7 +1975,7 @@ function DevicesGroup() {
                 : "On · Unencrypted HTTP. Use only on a trusted private network or encrypted overlay."
               : lanStatus?.lanTransport === "https"
                 ? "Off · HTTPS required. No unencrypted fallback."
-                : "Off (loopback only). Showing a QR code enables unencrypted HTTP pairing."
+                : "Off (loopback only). Turn this on or confirm when showing a QR code to pair over unencrypted HTTP."
           }
           control={
             <Switch
@@ -2004,6 +2037,33 @@ function DevicesGroup() {
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
+
+      <Dialog open={lanConfirmOpen} onOpenChange={setLanConfirmOpen}>
+        <DialogPopup className="max-w-md" finalFocus={showQrButtonRef}>
+          <DialogHeader>
+            <DialogTitle>Allow iPad over local Wi-Fi?</DialogTitle>
+            <DialogDescription>
+              Hayzen will listen on your local Wi-Fi over unencrypted HTTP so your iPad can pair and
+              read study files. Use this only on a trusted private network or encrypted overlay,
+              never public Wi-Fi.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setLanConfirmOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={busy}
+              onClick={() => {
+                setLanConfirmOpen(false);
+                void showQrCode();
+              }}
+            >
+              Turn on Wi-Fi &amp; show QR
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
     </div>
   );
 }
@@ -2105,6 +2165,8 @@ function DataGroup() {
   const [error, setError] = useState<string | null>(null);
   const [wipeOpen, setWipeOpen] = useState(false);
   const [confirmText, setConfirmText] = useState("");
+  const wipeTriggerRef = useRef<HTMLButtonElement>(null);
+  const wipeInputRef = useRef<HTMLInputElement>(null);
 
   const run = async (key: string, fn: () => Promise<void>) => {
     setBusy(key);
@@ -2168,6 +2230,7 @@ function DataGroup() {
           description="Deletes courses, history, chats and saved keys from this computer. This can't be undone."
           control={
             <Button
+              ref={wipeTriggerRef}
               size="sm"
               variant="destructive-outline"
               disabled={mode === "offline"}
@@ -2190,7 +2253,7 @@ function DataGroup() {
       )}
 
       <Dialog open={wipeOpen} onOpenChange={setWipeOpen}>
-        <DialogPopup className="max-w-md">
+        <DialogPopup className="max-w-md" initialFocus={wipeInputRef} finalFocus={wipeTriggerRef}>
           <DialogHeader>
             <DialogTitle>Wipe everything?</DialogTitle>
             <DialogDescription>
@@ -2201,10 +2264,10 @@ function DataGroup() {
           <DialogPanel>
             <FieldBlock label='Type "delete" to confirm'>
               <Input
+                ref={wipeInputRef}
                 value={confirmText}
                 onChange={(e) => setConfirmText(e.target.value)}
                 placeholder="delete"
-                autoFocus
               />
             </FieldBlock>
           </DialogPanel>
@@ -2343,14 +2406,43 @@ function UpdatesGroup() {
   );
 }
 
+export function pickActiveSettingsSection(
+  sections: ReadonlyArray<{ readonly id: string; readonly top: number }>,
+  scroller: {
+    readonly top: number;
+    readonly scrollTop: number;
+    readonly clientHeight: number;
+    readonly scrollHeight: number;
+  },
+  stickyOffset: number,
+): string | null {
+  if (sections.length === 0) return null;
+  if (scroller.scrollTop <= 8) return sections[0]!.id;
+  if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 8) {
+    return sections[sections.length - 1]!.id;
+  }
+  const threshold = scroller.top + stickyOffset;
+  let active = sections[0]!.id;
+  for (const section of sections) {
+    if (section.top <= threshold) active = section.id;
+    else break;
+  }
+  return active;
+}
+
 export default function SettingsPage() {
   const hash = useRouterState({ select: (s) => s.location.hash });
   const [error, setError] = useState<string | null>(null);
   const [activeSection, setActiveSection] = useState<string>(hash || "appearance");
+  const navRef = useRef<HTMLElement>(null);
+  const jumpLockUntilRef = useRef(0);
+
+  const visibleSections = SECTIONS.filter(([id]) => id !== "updates" || HAS_UPDATER);
 
   useEffect(() => {
     if (!hash) return;
     setActiveSection(hash);
+    jumpLockUntilRef.current = Date.now() + 650;
     const t = setTimeout(
       () => document.getElementById(hash)?.scrollIntoView({ block: "start", behavior: "smooth" }),
       60,
@@ -2358,20 +2450,80 @@ export default function SettingsPage() {
     return () => clearTimeout(t);
   }, [hash]);
 
+  useEffect(() => {
+    const scroller = document.getElementById("main");
+    if (!scroller) return;
+    const ids = SECTIONS.filter(([id]) => id !== "updates" || HAS_UPDATER).map(([id]) => id);
+    let resyncTimer: ReturnType<typeof setTimeout> | null = null;
+    const sync = () => {
+      const remaining = jumpLockUntilRef.current - Date.now();
+      if (remaining > 0) {
+        if (!resyncTimer) {
+          resyncTimer = setTimeout(() => {
+            resyncTimer = null;
+            sync();
+          }, remaining + 20);
+        }
+        return;
+      }
+      if (resyncTimer) {
+        clearTimeout(resyncTimer);
+        resyncTimer = null;
+      }
+      const scrollerRect = scroller.getBoundingClientRect();
+      const stickyOffset = (navRef.current?.getBoundingClientRect().height ?? 48) + 24;
+      const sections: Array<{ id: string; top: number }> = [];
+      for (const id of ids) {
+        const el = document.getElementById(id);
+        if (el) sections.push({ id, top: el.getBoundingClientRect().top });
+      }
+      const next = pickActiveSettingsSection(
+        sections,
+        {
+          top: scrollerRect.top,
+          scrollTop: scroller.scrollTop,
+          clientHeight: scroller.clientHeight,
+          scrollHeight: scroller.scrollHeight,
+        },
+        stickyOffset,
+      );
+      if (next) setActiveSection((prev) => (prev === next ? prev : next));
+    };
+    const unlock = () => {
+      jumpLockUntilRef.current = 0;
+    };
+    scroller.addEventListener("scroll", sync, { passive: true });
+    scroller.addEventListener("wheel", unlock, { passive: true });
+    scroller.addEventListener("touchstart", unlock, { passive: true });
+    scroller.addEventListener("pointerdown", unlock, { passive: true });
+    window.addEventListener("keydown", unlock, { passive: true });
+    return () => {
+      if (resyncTimer) clearTimeout(resyncTimer);
+      scroller.removeEventListener("scroll", sync);
+      scroller.removeEventListener("wheel", unlock);
+      scroller.removeEventListener("touchstart", unlock);
+      scroller.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, []);
+
   return (
     <div className="enter mx-auto max-w-[820px] pb-16">
       <PageHeader title="Settings" />
 
       <nav
+        ref={navRef}
         aria-label="Settings sections"
         className="sticky top-0 z-10 -mx-1 mb-3 flex flex-wrap gap-1 border-b border-border/60 bg-background/90 px-1 py-2 backdrop-blur"
       >
-        {SECTIONS.filter(([id]) => id !== "updates" || HAS_UPDATER).map(([id, label]) => (
+        {visibleSections.map(([id, label]) => (
           <button
             type="button"
             key={id}
+            aria-current={activeSection === id ? "location" : undefined}
             onClick={() => {
               setActiveSection(id);
+              jumpLockUntilRef.current = Date.now() + 650;
               document.getElementById(id)?.scrollIntoView({ block: "start", behavior: "smooth" });
             }}
             className={cx(
