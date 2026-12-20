@@ -1,6 +1,22 @@
 import { useState, type FormEvent } from "react";
 import { ArrowUpRight, CheckCircle2, Plus } from "lucide-react";
+import { Select, type SelectOption } from "@/components/select";
 import { ISSUES_URL, UNIVERSITIES, UNIVERSITIES_GUIDE_URL } from "@/lib/site";
+
+const LMS_OPTIONS: readonly SelectOption[] = [
+  { value: "Brightspace", label: "Brightspace (D2L)" },
+  { value: "Canvas", label: "Canvas" },
+  { value: "Moodle", label: "Moodle" },
+  { value: "Blackboard", label: "Blackboard" },
+  { value: "Other", label: "Other / not sure" },
+];
+
+const SIS_OPTIONS: readonly SelectOption[] = [
+  { value: "Banner", label: "Banner" },
+  { value: "PeopleSoft / Quest", label: "PeopleSoft" },
+  { value: "Workday Student", label: "Workday Student" },
+  { value: "Other", label: "Other / not sure" },
+];
 
 const ADAPTERS = [
   {
@@ -191,38 +207,31 @@ export function UniversitiesPage() {
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="school-lms" className="eyebrow block">
+                  <label id="school-lms-label" htmlFor="school-lms" className="eyebrow block">
                     LMS platform
                   </label>
-                  <select
+                  <Select
                     id="school-lms"
+                    labelId="school-lms-label"
                     value={lms}
-                    onChange={(e) => setLms(e.target.value)}
-                    className="mt-2 h-11 w-full rounded-xl border-[1.5px] border-border bg-black px-3.5 text-[15px] text-foreground focus:border-foreground focus:outline-none"
-                  >
-                    <option value="Brightspace">Brightspace (D2L)</option>
-                    <option value="Canvas">Canvas</option>
-                    <option value="Moodle">Moodle</option>
-                    <option value="Blackboard">Blackboard</option>
-                    <option value="Other">Other / not sure</option>
-                  </select>
+                    options={LMS_OPTIONS}
+                    onChange={setLms}
+                    className="mt-2"
+                  />
                 </div>
 
                 <div>
-                  <label htmlFor="school-sis" className="eyebrow block">
+                  <label id="school-sis-label" htmlFor="school-sis" className="eyebrow block">
                     Student portal (SIS)
                   </label>
-                  <select
+                  <Select
                     id="school-sis"
+                    labelId="school-sis-label"
                     value={sis}
-                    onChange={(e) => setSis(e.target.value)}
-                    className="mt-2 h-11 w-full rounded-xl border-[1.5px] border-border bg-black px-3.5 text-[15px] text-foreground focus:border-foreground focus:outline-none"
-                  >
-                    <option value="Banner">Banner</option>
-                    <option value="PeopleSoft / Quest">PeopleSoft</option>
-                    <option value="Workday Student">Workday Student</option>
-                    <option value="Other">Other / not sure</option>
-                  </select>
+                    options={SIS_OPTIONS}
+                    onChange={setSis}
+                    className="mt-2"
+                  />
                 </div>
               </div>
 
