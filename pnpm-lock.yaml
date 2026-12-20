@@ -100,15 +100,12 @@ importers:
 
   apps/site:
     dependencies:
-      '@fontsource-variable/geist':
-        specifier: ^5.3.0
-        version: 5.3.0
       '@fontsource-variable/geist-mono':
         specifier: ^5.3.0
         version: 5.3.0
-      '@fontsource/zilla-slab':
-        specifier: ^5.3.1
-        version: 5.3.1
+      allo-font:
+        specifier: ^1.2.5
+        version: 1.2.5
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
@@ -152,18 +149,12 @@ importers:
       '@base-ui/react':
         specifier: ^1.9.0
         version: 1.9.0(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@fontsource-variable/geist':
-        specifier: ^5.3.0
-        version: 5.3.0
       '@fontsource-variable/geist-mono':
         specifier: ^5.3.0
         version: 5.3.0
       '@fontsource-variable/inter':
         specifier: ^5.3.0
         version: 5.3.0
-      '@fontsource/zilla-slab':
-        specifier: ^5.3.1
-        version: 5.3.1
       '@hayzen/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -173,6 +164,9 @@ importers:
       '@tanstack/react-router':
         specifier: ^1.120.0
         version: 1.170.46(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      allo-font:
+        specifier: ^1.2.5
+        version: 1.2.5
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -764,14 +758,8 @@ packages:
   '@fontsource-variable/geist-mono@5.3.0':
     resolution: {integrity: sha512-vBbuwDEo9AkrqADMXOrlAR3DFcJi4/JxeuU43FoiQERnNwsfXNnvxvReZG02cQKmyk4DZkZdBZX3oTDvy2zBAw==}
 
-  '@fontsource-variable/geist@5.3.0':
-    resolution: {integrity: sha512-j0m+vLQuG5XAYoHtGCVu0spvlGreR3EzpECUVzkFmI1mTVnAO38l/NEPDCFgZ177JxzYJCLSmTQibIiYPilGrA==}
-
   '@fontsource-variable/inter@5.3.0':
     resolution: {integrity: sha512-OupL48va4JNofb97w6NYeF9S7W/kHNKM0Er8Dem5nqi4jeOLrVJDoE8tZEpnMJmtkvNbB1EIPPwHcdkF6b1oUA==}
-
-  '@fontsource/zilla-slab@5.3.1':
-    resolution: {integrity: sha512-RHiTkpkMUeO1wOKJdg6RyKcvHQdTsQoovzdnJFDTpJxmF8Qq7zmRgsEPkLAC39Ye7IASnqDckhLU41EZ3PdF0Q==}
 
   '@isaacs/nonrecursive-glob-match@1.1.0':
     resolution: {integrity: sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==}
@@ -1524,6 +1512,9 @@ packages:
 
   ajv@8.20.0:
     resolution: {integrity: sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA==}
+
+  allo-font@1.2.5:
+    resolution: {integrity: sha512-hoSYcoFJorHiFsGQHN3puTRe6QFKairuTrdNZVggy188wk4CrisJQSzl6NzUqzaxfAFP23361kl/1WcA3kujug==}
 
   ansi-regex@5.0.1:
     resolution: {integrity: sha512-quJQXlTSUGL2LH9SUXo8VwsY4soanhgo6LNSm84E1LBcE8s3O0wpdiRzyR9z/ZZJMlMWv37qOOb9pdJlMUEKFQ==}
@@ -3282,11 +3273,7 @@ snapshots:
 
   '@fontsource-variable/geist-mono@5.3.0': {}
 
-  '@fontsource-variable/geist@5.3.0': {}
-
   '@fontsource-variable/inter@5.3.0': {}
-
-  '@fontsource/zilla-slab@5.3.1': {}
 
   '@isaacs/nonrecursive-glob-match@1.1.0': {}
 
@@ -3867,6 +3854,8 @@ snapshots:
       fast-uri: 3.1.9
       json-schema-traverse: 1.0.0
       require-from-string: 2.0.2
+
+  allo-font@1.2.5: {}
 
   ansi-regex@5.0.1: {}
 

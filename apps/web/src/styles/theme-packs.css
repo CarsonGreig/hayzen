@@ -65,7 +65,7 @@ html[data-theme-pack]:is([data-calm="true"], [data-contrast="more"])
   display: none;
 }
 
-/* ── Fonts (system stacks; Geist and Inter are the only bundled faces, nothing is downloaded) ── */
+/* ── Fonts (system stacks; Allo and Inter are the bundled sans faces, nothing is downloaded) ── */
 /* --hz-stack-<name> is also used by the gallery previews (routes/settings.tsx). */
 :root {
   --hz-stack-system: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -74,7 +74,7 @@ html[data-theme-pack]:is([data-calm="true"], [data-contrast="more"])
   --hz-stack-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --hz-stack-rounded:
     ui-rounded, "SF Pro Rounded", Nunito, "Segoe UI Variable Display", system-ui, sans-serif;
-  --hz-stack-slab: Rockwell, "Rockwell Nova", "Roboto Slab", "Zilla Slab", Georgia, serif;
+  --hz-stack-slab: Rockwell, "Rockwell Nova", "Roboto Slab", Georgia, serif;
   --hz-stack-retro-ui: Tahoma, "MS Sans Serif", Verdana, "Segoe UI", sans-serif;
   --hz-stack-condensed:
     "Bahnschrift SemiCondensed", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", sans-serif;

@@ -776,7 +776,7 @@ export function Sidebar() {
       >
         <div className="drag-region flex h-(--titlebar-h) flex-none items-center gap-2 pl-(--titlebar-pad-left) pr-3">
           <HayzenMark className="h-[18px] w-5 text-sidebar-foreground folder:h-[22px] folder:w-[26px]" />
-          <span className="text-sm font-semibold tracking-tight folder:font-display folder:font-bold folder:tracking-normal folder:text-[1.25rem] folder:leading-none">
+          <span className="text-sm font-semibold tracking-tight folder:font-display folder:font-bold folder:tracking-[-0.025em] folder:text-[1.25rem] folder:leading-none">
             Hayzen
           </span>
           <Button

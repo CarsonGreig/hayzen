@@ -8,8 +8,8 @@ import { defineConfig, type Plugin } from "vite";
 
 /**
  * Electron Chromium and modern Safari all support WOFF2, and Hayzen ships in Latin scripts
- * (English + accented European names). Stripping legacy .woff/.ttf fallbacks (KaTeX + Zilla Slab)
- * and non-Latin @fontsource-variable subsets cuts ~1.1 MB from web-dist with zero visual loss.
+ * (English + accented European names). Stripping legacy .woff/.ttf fallbacks (KaTeX)
+ * and non-Latin @fontsource-variable subsets cuts bundle weight with zero visual loss.
  */
 function woff2LatinFontsOnly(): Plugin {
   return {
@@ -17,7 +17,7 @@ function woff2LatinFontsOnly(): Plugin {
     enforce: "pre",
     transform(code, id) {
       const cleanId = id.split("?")[0] ?? id;
-      if (cleanId.endsWith("katex.min.css") || cleanId.includes("@fontsource/zilla-slab")) {
+      if (cleanId.endsWith("katex.min.css")) {
         const stripped = code.replace(
           /,\s*url\([^)]+\.(?:woff|ttf)\)\s*format\(["'](?:woff|truetype)["']\)/gi,
           "",

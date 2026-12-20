@@ -1,7 +1,5 @@
-import "@fontsource-variable/geist";
+import "./styles/allo.css";
 import "@fontsource-variable/geist-mono";
-import "@fontsource/zilla-slab/600.css";
-import "@fontsource/zilla-slab/700.css";
 import "./styles/theme.css";
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";

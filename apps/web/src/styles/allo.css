@@ -1,0 +1,63 @@
+/* Allo 1.2.5 (SIL OFL 1.1): variable friendly build (roundness 50) + core obliques. */
+
+@font-face {
+  font-family: "Allo Fallback";
+  font-style: normal;
+  font-weight: 100 599;
+  src: local("Arial"), local("Helvetica Neue");
+  size-adjust: 102.55%;
+  ascent-override: 94.59%;
+  descent-override: 23.4%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Allo Fallback";
+  font-style: normal;
+  font-weight: 600 900;
+  src: local("Arial Bold"), local("Helvetica Neue Bold");
+  size-adjust: 92.64%;
+  ascent-override: 104.71%;
+  descent-override: 25.91%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Allo";
+  src: url("allo-font/fonts/webfonts/AlloVariableFriendly.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Allo";
+  src: url("allo-font/fonts/webfonts/Allo-Oblique.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Allo";
+  src: url("allo-font/fonts/webfonts/Allo-MediumOblique.woff2") format("woff2");
+  font-weight: 500;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Allo";
+  src: url("allo-font/fonts/webfonts/Allo-SemiBoldOblique.woff2") format("woff2");
+  font-weight: 600;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Allo";
+  src: url("allo-font/fonts/webfonts/Allo-BoldOblique.woff2") format("woff2");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}

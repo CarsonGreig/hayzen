@@ -23,7 +23,8 @@
 
 /* ── Palettes ─────────────────────────────────────────────────────────────── */
 html[data-folder] {
-  --font-display: "Zilla Slab", Rockwell, "Roboto Slab", Georgia, serif;
+  --font-display:
+    "Allo", "Allo Fallback", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --background: #fff;
   --foreground: #111;
   --card: #f6f6f6;
