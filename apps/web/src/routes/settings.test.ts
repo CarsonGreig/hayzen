@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickActiveSettingsSection, providerModelSubtitle } from "./settings";
+import { isPhoneDevice, pickActiveSettingsSection, providerModelSubtitle } from "./settings";
 
 const SECTIONS = [
   { id: "appearance", top: 100 },
@@ -63,5 +63,16 @@ describe("providerModelSubtitle", () => {
   it("shows the friendly name for explicit model IDs and aliases", () => {
     expect(providerModelSubtitle("claude-sonnet-4-6")).toBe("Claude Sonnet 4.6");
     expect(providerModelSubtitle("opus")).toBe("Claude Opus");
+  });
+});
+
+describe("isPhoneDevice", () => {
+  it("identifies phones vs tablets across platforms", () => {
+    expect(isPhoneDevice({ platform: "ios", deviceName: "iPhone" })).toBe(true);
+    expect(isPhoneDevice({ platform: "android", deviceName: "Android phone" })).toBe(true);
+    expect(isPhoneDevice({ platform: "web", deviceName: "Phone" })).toBe(true);
+    expect(isPhoneDevice({ platform: "ipados", deviceName: "iPad" })).toBe(false);
+    expect(isPhoneDevice({ platform: "android", deviceName: "Android tablet" })).toBe(false);
+    expect(isPhoneDevice({ platform: "web", deviceName: "Tablet" })).toBe(false);
   });
 });

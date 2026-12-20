@@ -67,23 +67,23 @@ Open a handwritten notebook and expand **Notebook pages** on the desktop or iPad
 
 Use **Save notebook PDF** for the visible pages, with vector handwriting and PDF notes. It stays on your device. This feature does not modify or export annotations onto imported PDFs. If ink from an older offline session cannot safely be matched to a page after a reorder, the iPad keeps it off the page and offers **Save recovery copy** rather than placing it on the wrong page.
 
-## 3. Pair an iPad over Local Wi-Fi (Zero App Store Needed)
+## 3. Pair an iPad, Tablet, or Phone over Local Wi-Fi (Zero App Store Needed)
 
-Use your iPad as a fullscreen **Apple Pencil** companion synced live over your local Wi-Fi—no App Store, Mac, or Apple Developer account required.
+Use your iPad or tablet as a fullscreen **Apple Pencil** companion — or your phone for **Today, Courses, and Ask** — synced live over your local Wi-Fi with no App Store, Mac, or Apple Developer account required.
 
-For security, Hayzen stays loopback-only (`127.0.0.1`) until you turn on iPad pairing. To connect your iPad:
+For security, Hayzen stays loopback-only (`127.0.0.1`) until you turn on pairing. To connect your phone or iPad:
 
-1. Make sure your computer and iPad are on the same local Wi-Fi (or Tailscale) network. The default Hayzen link is unencrypted HTTP, so use a trusted private network or an encrypted overlay, not public Wi-Fi. Advanced setups can [configure verified HTTPS](../operations/02_companion-tls.md).
-2. On your computer, open **Settings → iPad & Tablets** and click **Show QR code** (this automatically enables local Wi-Fi access for paired tablets; if your OS firewall prompts, allow Hayzen on private networks).
-3. Point your iPad's **Camera** app at the QR code and tap the **Safari** banner — it pairs automatically with a 5-minute single-use code.
-4. Safari then asks you to tap **Share → Add to Home Screen**. Open Hayzen from your Home Screen: it runs full screen and is already paired (the Home Screen app takes over the pairing from Safari).
-5. Write on lecture PDFs with **Apple Pencil**. A finger scrolls and pinches to zoom; tap the hand button to write with a finger instead.
+1. Make sure your computer and device are on the same local Wi-Fi (or Tailscale) network. The default Hayzen link is unencrypted HTTP, so use a trusted private network or an encrypted overlay, not public Wi-Fi. Advanced setups can [configure verified HTTPS](../operations/02_companion-tls.md).
+2. On your computer, open **Settings → iPad & Mobile** and click **Show QR code** (this automatically enables local Wi-Fi access for paired devices; if your OS firewall prompts, allow Hayzen on private networks).
+3. Point your phone or iPad's **Camera** app at the QR code and open the link — it pairs automatically with a 5-minute single-use code.
+4. On iPhone or iPad, Safari asks you to tap **Share → Add to Home Screen** (on Android, use your browser menu → **Add to Home screen**). Open Hayzen from your Home Screen: it runs full screen and stays paired.
+5. On phones, use **Today**, **Courses**, and **Ask** (pending Inbox approvals stay desktop-only). On iPads and tablets, write on lecture PDFs with **Apple Pencil** (a finger scrolls and pinches to zoom; tap the hand button to write with a finger instead).
 6. Take notes in **notebooks**: open the library, pick your class and tap **+** for a new notebook (lined, grid, dotted or blank paper). Add pages at the end of a notebook, and group notebooks into folders per class.
 7. Tap the **side by side** button to put the lecture on the left and your notes on the right. Drag the bar between them to resize.
 8. Turn on **Follow** in the desktop Side View to keep it on the same page and spot as the iPad; with two sides open, pick **Left**, **Right** or **Both**. The other way round, tap the computer button on the iPad to open whatever the desktop has open.
 9. Pick the **lasso**, circle part of a slide or your own handwriting, and ask about it. The answer appears on the iPad and the conversation is saved in Ask Hayzen on your computer. On the desktop, **Ask about an area** does the same from the viewer.
 
-Paired devices only receive scoped study access (materials, notebooks, annotations, flashcards, and asking Hayzen about what you circled — never AI keys, university cookies, MCP, other chat threads, or grade edits). Questions asked from the iPad use the AI provider set up on your computer. You can toggle local Wi-Fi access off or revoke any paired device anytime in **Settings → iPad & Tablets**.
+Paired devices only receive scoped study access (Today, courses, materials, notebooks, annotations, flashcards, and Ask Hayzen — never AI keys, university cookies, MCP, other chat threads, or grade edits). Questions asked from a phone or iPad use the AI provider set up on your computer. You can toggle local Wi-Fi access off or revoke any paired device anytime in **Settings → iPad & Mobile**.
 
 ### Keep a notebook offline on the iPad
 

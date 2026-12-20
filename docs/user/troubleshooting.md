@@ -12,9 +12,9 @@ Hayzen looks for `claude`, `codex`, and `agy` on your computer. Check that the C
 
 If Codex receives the printed text but not the picture from a lasso selection, update the official Codex CLI and choose a model that accepts images. Older Codex installations, and Claude Code and Antigravity through their current Hayzen integrations, are text-only. Using Codex this way still uses your existing Codex login and allowance. It does not use a separate Hayzen account.
 
-## My iPad can't connect
+## My iPad or phone can't connect
 
-Your computer and iPad must be on the same Wi-Fi (or Tailscale) network. If your computer's firewall asked about Hayzen, allow it on private networks. Then click **Show QR code** again in **Settings → iPad & Tablets**: each code works once and expires after 5 minutes.
+Your computer and device must be on the same Wi-Fi (or Tailscale) network. If your computer's firewall asked about Hayzen, allow it on private networks. Then click **Show QR code** again in **Settings → iPad & Mobile**: each code works once and expires after 5 minutes.
 
 ## Windows or macOS warns about the installer
 

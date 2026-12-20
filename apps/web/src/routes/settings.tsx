@@ -27,6 +27,7 @@ import {
   QrCode as QrCodeIcon,
   RefreshCw,
   RotateCcw,
+  Smartphone,
   Star,
   Sun,
   Tablet,
@@ -105,7 +106,7 @@ const SECTIONS = [
   ["notifications", "Notifications"],
   ["university", "University"],
   ["ai", "AI providers"],
-  ["devices", "iPad & Tablets"],
+  ["devices", "iPad & Mobile"],
   ["mcp", "Local MCP"],
   ["privacy", "Privacy"],
   ["data", "Data"],
@@ -1582,13 +1583,20 @@ function AiProviders() {
   );
 }
 
-// ── iPad & Tablets ───────────────────────────────────────────────────────────
+// ── iPad & Mobile ────────────────────────────────────────────────────────────
 interface PairedDeviceView {
   readonly deviceId: string;
   readonly deviceName: string;
   readonly platform: string;
   readonly pairedAt: string;
   readonly lastSeenAt: string;
+}
+
+export function isPhoneDevice(device: {
+  readonly platform: string;
+  readonly deviceName: string;
+}): boolean {
+  return device.platform === "ios" || /\b(iphone|ipod|phone)\b/i.test(device.deviceName);
 }
 
 interface LanTargetView {
@@ -1631,7 +1639,7 @@ function DevicesGroup() {
   const [lanStatus, setLanStatus] = useState<LanStatusView | null>(null);
   const [grant, setGrant] = useState<PairingGrantView | null>(null);
   const [selectedAddress, setSelectedAddress] = useState<string | null>(null);
-  const [justPairedName, setJustPairedName] = useState<string | null>(null);
+  const [justPairedDevice, setJustPairedDevice] = useState<PairedDeviceView | null>(null);
   const [busy, setBusy] = useState(false);
   const [lanBusy, setLanBusy] = useState(false);
   const [lanConfirmOpen, setLanConfirmOpen] = useState(false);
@@ -1681,7 +1689,7 @@ function DevicesGroup() {
   const grantRemainingMs = grant ? Date.parse(grant.expiresAt) - tick : 0;
   const grantExpired = Boolean(grant && grantRemainingMs <= 0);
 
-  // Countdown tick + auto-detect when the iPad redeems the active QR code.
+  // Countdown tick + auto-detect when a phone or tablet redeems the active QR code.
   useEffect(() => {
     const httpJson = transport.httpJson;
     if (!grant || mode === "offline" || !httpJson) return;
@@ -1698,7 +1706,7 @@ function DevicesGroup() {
           if (added) {
             knownDeviceIdsRef.current = new Set(next.map((d) => d.deviceId));
             setGrant(null);
-            setJustPairedName(added.deviceName);
+            setJustPairedDevice(added);
           }
         })
         .catch(() => undefined);
@@ -1713,7 +1721,7 @@ function DevicesGroup() {
     if (!transport.httpJson) return;
     setBusy(true);
     setError(null);
-    setJustPairedName(null);
+    setJustPairedDevice(null);
     try {
       if (!lanStatus?.lanEnabled) {
         const nextLan = await transport.httpJson<LanStatusView>("/pair/lan", {
@@ -1799,7 +1807,7 @@ function DevicesGroup() {
   if (mode === "offline") {
     return (
       <div className="rounded-xl border border-dashed border-border px-4 py-3 text-sm text-muted-foreground">
-        Pairing an iPad or tablet requires the Hayzen desktop app.
+        Pairing a phone, iPad, or tablet requires the Hayzen desktop app.
       </div>
     );
   }
@@ -1808,8 +1816,8 @@ function DevicesGroup() {
     <div className="space-y-2.5">
       <SettingsGroup>
         <SettingsRow
-          title="Pair an iPad or tablet"
-          description="Scan a QR code with the iPad Camera, then add Hayzen to the Home Screen for a full-screen Apple Pencil notebook. No App Store or cloud needed."
+          title="Pair a phone, iPad, or tablet"
+          description="Scan a QR code with your phone or tablet camera, then add Hayzen to the Home Screen. Phones get Today, Courses and Ask; iPads and tablets get the full-screen Apple Pencil notebook. No App Store or cloud needed."
           control={
             <Button
               ref={showQrButtonRef}
@@ -1824,12 +1832,19 @@ function DevicesGroup() {
           }
         />
 
-        {justPairedName && !grant && (
+        {justPairedDevice && !grant && (
           <div className="flex items-center gap-2 bg-success/10 px-4 py-2.5 text-xs text-success-foreground">
             <CheckCircle2 className="size-4 flex-none text-success" />
             <span>
-              Paired <strong>{justPairedName}</strong>. Tap Safari&apos;s Share &rarr; Add to Home
-              Screen on your iPad for fullscreen mode.
+              Paired <strong>{justPairedDevice.deviceName}</strong>.{" "}
+              {justPairedDevice.platform === "ios" || justPairedDevice.platform === "ipados" ? (
+                <>
+                  Tap Safari&apos;s Share &rarr; Add to Home Screen on your{" "}
+                  {justPairedDevice.deviceName} for full-screen mode.
+                </>
+              ) : (
+                <>Add Hayzen to your Home Screen from your browser menu for full-screen mode.</>
+              )}
             </span>
           </div>
         )}
@@ -1845,7 +1860,7 @@ function DevicesGroup() {
                       grantExpired && "opacity-25",
                     )}
                   >
-                    <QrCode value={ipadUrl} size={172} label="iPad pairing QR code" />
+                    <QrCode value={ipadUrl} size={172} label="Mobile and iPad pairing QR code" />
                   </div>
                   {grantExpired && (
                     <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 rounded-xl bg-background/70 p-2 text-center">
@@ -1864,20 +1879,24 @@ function DevicesGroup() {
 
                 <div className="min-w-0 flex-1 space-y-2.5 text-xs">
                   <span className="block font-medium text-foreground folder:font-display folder:text-base folder:font-bold">
-                    Scan with your iPad Camera
+                    Scan with your phone or iPad camera
                   </span>
 
                   <ol className="list-decimal space-y-1 pl-4 text-muted-foreground folder:list-none folder:space-y-2.5 folder:pl-0 folder:text-[0.8125rem] folder:text-foreground/85">
                     {[
-                      <>Make sure your iPad is on the same Wi-Fi network.</>,
-                      <>Point the Camera app at the QR code and tap the Safari banner.</>,
+                      <>Make sure your phone or tablet is on the same Wi-Fi network.</>,
+                      <>Point the Camera app at the QR code and open the link.</>,
                       <>
-                        Tap{" "}
+                        On iPhone or iPad, tap{" "}
                         <strong className="font-medium text-foreground folder:font-bold">
                           Share &rarr; Add to Home Screen
                         </strong>
-                        , then open Hayzen from the Home Screen. It runs full screen and stays
-                        paired.
+                        , then open Hayzen from the Home Screen. On Android, open the browser menu
+                        &rarr;{" "}
+                        <strong className="font-medium text-foreground folder:font-bold">
+                          Add to Home screen
+                        </strong>
+                        .
                       </>,
                     ].map((step, i) => (
                       <li key={i} className="folder:flex folder:items-start folder:gap-3">
@@ -1947,7 +1966,7 @@ function DevicesGroup() {
 
                   <p className="text-[0.68rem] text-muted-foreground">
                     {lanStatus?.lanTransport === "https"
-                      ? "Open the HTTPS link only if your tablet trusts the certificate. Do not continue past a trust warning."
+                      ? "Open the HTTPS link only if your device trusts the certificate. Do not continue past a trust warning."
                       : "This link uses unencrypted HTTP. Use a trusted private network or encrypted overlay, never public Wi-Fi."}
                   </p>
                 </div>
@@ -1958,7 +1977,7 @@ function DevicesGroup() {
                   No Wi-Fi or local network address detected.
                 </p>
                 <p className="text-muted-foreground">
-                  Connect this computer to Wi-Fi (same network as your iPad), then click{" "}
+                  Connect this computer to Wi-Fi (same network as your phone or tablet), then click{" "}
                   <strong>New QR code</strong>.
                 </p>
               </div>
@@ -1967,11 +1986,11 @@ function DevicesGroup() {
         )}
 
         <SettingsRow
-          title="Allow iPad over local Wi-Fi"
+          title="Allow mobile & iPad over local Wi-Fi"
           description={
             lanStatus?.lanEnabled
               ? lanStatus.lanTransport === "https"
-                ? "On · HTTPS with your configured certificate. Only paired tablets can access study data."
+                ? "On · HTTPS with your configured certificate. Only paired devices can access study data."
                 : "On · Unencrypted HTTP. Use only on a trusted private network or encrypted overlay."
               : lanStatus?.lanTransport === "https"
                 ? "Off · HTTPS required. No unencrypted fallback."
@@ -1982,7 +2001,7 @@ function DevicesGroup() {
               checked={lanStatus?.lanEnabled ?? false}
               disabled={lanBusy}
               onCheckedChange={(checked) => void toggleLan(checked)}
-              aria-label="Allow iPad over local Wi-Fi"
+              aria-label="Allow mobile & iPad over local Wi-Fi"
             />
           }
         />
@@ -2009,14 +2028,18 @@ function DevicesGroup() {
             key={d.deviceId}
             title={
               <span className="flex items-center gap-2">
-                <Tablet className="size-3.5 text-muted-foreground" />
+                {isPhoneDevice(d) ? (
+                  <Smartphone className="size-3.5 text-muted-foreground" />
+                ) : (
+                  <Tablet className="size-3.5 text-muted-foreground" />
+                )}
                 {d.deviceName}
                 <Badge variant="secondary" size="sm">
                   {d.platform}
                 </Badge>
               </span>
             }
-            description={`Last active ${relativeTime(d.lastSeenAt, now)} · scoped access (materials, annotations & flashcards only)`}
+            description={`Last active ${relativeTime(d.lastSeenAt, now)} · scoped access (Today, courses, materials, notes & Ask)`}
             control={
               <Button
                 size="xs"
@@ -2041,11 +2064,11 @@ function DevicesGroup() {
       <Dialog open={lanConfirmOpen} onOpenChange={setLanConfirmOpen}>
         <DialogPopup className="max-w-md" finalFocus={showQrButtonRef}>
           <DialogHeader>
-            <DialogTitle>Allow iPad over local Wi-Fi?</DialogTitle>
+            <DialogTitle>Allow mobile &amp; iPad over local Wi-Fi?</DialogTitle>
             <DialogDescription>
-              Hayzen will listen on your local Wi-Fi over unencrypted HTTP so your iPad can pair and
-              read study files. Use this only on a trusted private network or encrypted overlay,
-              never public Wi-Fi.
+              Hayzen will listen on your local Wi-Fi over unencrypted HTTP so your phone, iPad, or
+              tablet can pair and read study data. Use this only on a trusted private network or
+              encrypted overlay, never public Wi-Fi.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -2579,8 +2602,8 @@ export default function SettingsPage() {
 
       <SettingsSection
         id="devices"
-        title="iPad & Tablets"
-        note="Live Apple Pencil annotation sync and Follow-Me over local Wi-Fi or Tailscale — zero Apple Developer account needed."
+        title="iPad & Mobile"
+        note="Pair a phone, iPad, or tablet over local Wi-Fi or Tailscale — Today, Courses and Ask on phones, live Apple Pencil notes and Follow-Me on tablets."
       >
         <DevicesGroup />
       </SettingsSection>

@@ -1,6 +1,6 @@
 # Configure verified HTTPS for iPad pairing (advanced)
 
-The desktop and its admin endpoints remain loopback-only. iPad pairing is off until you enable it in **Settings → iPad & Tablets**. Unconfigured setups can still explicitly use the legacy HTTP listener, which is not encrypted by Hayzen. Never use the legacy listener on public Wi-Fi.
+The desktop and its admin endpoints remain loopback-only. Companion pairing is off until you enable it in **Settings → iPad & Mobile**. Unconfigured setups can still explicitly use the legacy HTTP listener, which is not encrypted by Hayzen. Never use the legacy listener on public Wi-Fi.
 
 If you manage a private network or encrypted overlay and already have a certificate and DNS name your tablet can verify, Hayzen can serve **HTTPS and secure WebSockets** directly. This protects traffic between your tablet and the desktop; it does not add a separate application encryption protocol or replace Hayzen's QR and paired-device checks.
 
