@@ -30,6 +30,7 @@ import {
   type ConnectionProvider,
   type RpcMethodName,
   type RpcErrorCode,
+  type RpcClientFrame,
   type RpcServerFrame,
   type UniversityId,
 } from "@hayzen/contracts";
@@ -143,10 +144,10 @@ const HTTP_STATUS_BY_CODE: Record<RpcErrorCode, number> = {
   Internal: 500,
 };
 
-function presentedTokenOf(req: IncomingMessage, url: URL): string {
+function presentedTokenOf(req: IncomingMessage, url?: URL): string {
   const auth = req.headers.authorization;
   if (auth?.startsWith("Bearer ")) return auth.slice(7).trim();
-  return url.searchParams.get("token") ?? "";
+  return url?.searchParams.get("token") ?? "";
 }
 
 async function readSmallJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -228,8 +229,11 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
     return fresh;
   };
 
-  const pairing = deps.pairing ?? createPairingService({ dataDir: deps.dataDir });
   const listenHost = deps.host ?? "127.0.0.1";
+  if (!LOOPBACK_HOSTS.has(listenHost)) {
+    throw new HayzenRpcError("Conflict", "The primary server must stay loopback-only.");
+  }
+  const pairing = deps.pairing ?? createPairingService({ dataDir: deps.dataDir });
   const lanMarker = deps.dataDir ? join(deps.dataDir, LAN_MARKER_FILE) : null;
   let tlsConfig =
     deps.companionTls ?? (deps.dataDir ? loadSavedCompanionTls(deps.dataDir) : undefined);
@@ -243,12 +247,6 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
       // A missing marker is normal; an unreadable marker must not activate plaintext.
       tlsRequired = (err as NodeJS.ErrnoException).code !== "ENOENT";
     }
-  }
-  if (tlsRequired && !LOOPBACK_HOSTS.has(listenHost)) {
-    throw new HayzenRpcError(
-      "Conflict",
-      "Secure pairing requires the primary server to stay loopback-only.",
-    );
   }
   /** Open sockets per paired device so revocation or disabling LAN disconnects them immediately. */
   const deviceSockets = new Map<string, Set<WebSocket>>();
@@ -273,9 +271,8 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
   let lanBoundPort = 0;
   let lanTransition: Promise<void> = Promise.resolve();
 
-  const lanActive = (): boolean => !LOOPBACK_HOSTS.has(listenHost) || lanServer !== null;
-  const activeLanPort = (): number =>
-    lanServer ? lanBoundPort : !LOOPBACK_HOSTS.has(listenHost) ? boundPort : 0;
+  const lanActive = (): boolean => lanServer !== null;
+  const activeLanPort = (): number => (lanServer ? lanBoundPort : 0);
 
   const authenticateFor = (surface: ListenerSurface, presented: string): Principal | null => {
     if (!presented) return null;
@@ -401,7 +398,7 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
     });
 
   const startLanListener = async (renew = true): Promise<void> => {
-    if (lanServer || !LOOPBACK_HOSTS.has(listenHost)) return;
+    if (lanServer) return;
     const preferred = deps.lanPort ?? DEFAULT_LAN_PORT;
     if (tlsRequired) {
       try {
@@ -528,12 +525,6 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
       if (enabled) {
         await enableLan();
       } else {
-        if (!LOOPBACK_HOSTS.has(listenHost)) {
-          throw new HayzenRpcError(
-            "Conflict",
-            "Server was started with an explicit non-loopback host.",
-          );
-        }
         await stopLanListener(true);
         if (lanMarker) rmSync(lanMarker, { force: true });
         tlsRequired = tlsConfig !== undefined;
@@ -562,7 +553,7 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
   const switchTailscale = (enable: boolean) =>
     transition(async () => {
       const dir = deps.dataDir;
-      if (!dir || externalTls || !LOOPBACK_HOSTS.has(listenHost))
+      if (!dir || externalTls)
         throw new HayzenRpcError("Conflict", "This computer manages HTTPS separately.");
       await stopLanListener();
       if (!enable) {
@@ -649,7 +640,7 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
 
     const route = `${req.method ?? "GET"} ${isDeviceItem ? "/devices/:id" : path}`;
     const principal =
-      route === "POST /pair/redeem" ? null : authenticateFor(surface, presentedTokenOf(req, url));
+      route === "POST /pair/redeem" ? null : authenticateFor(surface, presentedTokenOf(req));
     const requireDesktop = () => {
       if (principal?.kind !== "desktop") throw new HayzenRpcError("Unauthorized", "Unauthorized");
     };
@@ -761,7 +752,7 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
       (err: unknown) => {
         if (res.headersSent) return;
         const code: RpcErrorCode = err instanceof HayzenRpcError ? err.code : "Internal";
-        const message = err instanceof Error ? err.message : "Internal error";
+        const message = err instanceof HayzenRpcError ? err.message : "Internal error";
         sendJson(req, res, HTTP_STATUS_BY_CODE[code], { error: message, code });
       },
     );
@@ -803,12 +794,26 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
       void handleMcpHttpRequest(req, res, {
         store: deps.store,
         getToken: getOrCreateMcpToken,
-      }).catch((err) => {
+      }).catch(() => {
         if (!res.headersSent) {
           res.writeHead(500, { "content-type": "application/json" });
-          res.end(JSON.stringify({ error: err instanceof Error ? err.message : "MCP error" }));
+          res.end(JSON.stringify({ error: "MCP error" }));
         }
       });
+      return;
+    }
+    if (url.pathname.startsWith("/files/") && req.method === "OPTIONS") {
+      if (!req.headers.origin || !isTrustedBrowserOrigin(req.headers.origin, req)) {
+        res.writeHead(403).end();
+        return;
+      }
+      res
+        .writeHead(204, {
+          ...corsHeadersFor(req),
+          "access-control-allow-methods": "GET, HEAD",
+          "access-control-allow-headers": "authorization, range",
+        })
+        .end();
       return;
     }
     if (url.pathname.startsWith("/files/") && (req.method === "GET" || req.method === "HEAD")) {
@@ -1000,18 +1005,7 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
       activeStreams.clear();
     });
 
-    ws.on("message", async (raw) => {
-      if (droppedSockets.has(ws)) return;
-      let json: unknown;
-      try {
-        json = JSON.parse(String(raw));
-      } catch {
-        return;
-      }
-      const parsedFrame = RpcClientFrameSchema.safeParse(json);
-      if (!parsedFrame.success) return;
-
-      const frame = parsedFrame.data;
+    const handleMessage = async (frame: RpcClientFrame) => {
       if (frame.type === "cancel") {
         const cancel = activeStreams.get(frame.id);
         if (cancel) {
@@ -1253,7 +1247,7 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
                 type: "error",
                 threadId: String(input.threadId ?? "unknown"),
                 code: err instanceof HayzenRpcError ? err.code : "Internal",
-                message: err instanceof Error ? err.message : "Chat failed.",
+                message: "Chat failed.",
               },
             });
           } finally {
@@ -1322,16 +1316,36 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
             ok: false,
             error: {
               code: "Internal",
-              message: err instanceof Error ? err.message : String(err),
+              message: "Could not complete the request.",
             },
           });
         }
       }
+    };
+    ws.on("message", (raw) => {
+      if (droppedSockets.has(ws)) return;
+      let frame: RpcClientFrame;
+      try {
+        const parsed = RpcClientFrameSchema.safeParse(JSON.parse(String(raw)));
+        if (!parsed.success) return;
+        frame = parsed.data;
+      } catch {
+        return;
+      }
+      void handleMessage(frame).catch(() => {
+        const id = frame.id;
+        sendFrame(ws, {
+          type: "response",
+          id,
+          ok: false,
+          error: { code: "Internal", message: "Could not complete the request." },
+        });
+      });
     });
   });
 
   boundPort = await listenOn(httpServer, deps.port ?? 0, listenHost);
-  if (deps.lanEnabled && LOOPBACK_HOSTS.has(listenHost)) {
+  if (deps.lanEnabled) {
     if (tlsRequired) {
       // Keep the desktop and Settings reachable if the configured TLS listener cannot start.
       await enableLan().catch(() => undefined);
@@ -1596,8 +1610,9 @@ async function dispatchUnary(
       await wipeWithMaterialWritesStopped(store, () => store.wipeAll());
       ctx.deps.notifications?.reset();
       // Revoke all paired devices and close their sockets.
-      for (const dev of ctx.pairing.listDevices()) {
-        ctx.pairing.revokeDevice(dev.deviceId);
+      const paired = ctx.pairing.listDevices();
+      ctx.pairing.clearAll();
+      for (const dev of paired) {
         for (const sock of ctx.deviceSockets.get(dev.deviceId) ?? []) {
           ctx.dropSocket(sock, 4401, "Data wiped");
         }
@@ -1606,6 +1621,7 @@ async function dispatchUnary(
       // Clear stored secrets (API keys, ChatGPT OAuth, MCP token) without eagerly loading the AI SDK chunk.
       await Promise.all([
         secrets.delete(MCP_TOKEN_KEY).catch(() => undefined),
+        secrets.delete("ai:chatgpt_host_id"),
         secrets.delete("ai:chatgpt_oauth").catch(() => undefined),
         secrets.delete("ai:chatgpt_registration").catch(() => undefined),
         ...AiProviderIdSchema.options.map((pid) =>
