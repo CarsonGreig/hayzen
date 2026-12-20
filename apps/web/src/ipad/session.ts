@@ -53,12 +53,30 @@ export function shouldOfferInstall(): boolean {
 
 export const skipInstall = (): void => write(SKIP_INSTALL_KEY, "1");
 
+export function detectCompanionDevice(
+  ua: string,
+  maxTouchPoints: number,
+  narrowScreen: boolean,
+): { deviceName: string; platform: string } {
+  if (/iPhone|iPod/.test(ua)) return { deviceName: "iPhone", platform: "ios" };
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && maxTouchPoints > 1)) {
+    return { deviceName: "iPad", platform: "ipados" };
+  }
+  if (/Android/.test(ua)) {
+    return {
+      deviceName: /Mobile/.test(ua) || narrowScreen ? "Android phone" : "Android tablet",
+      platform: "android",
+    };
+  }
+  return { deviceName: narrowScreen ? "Phone" : "Tablet", platform: "web" };
+}
+
 function deviceInfo(): { deviceName: string; platform: string } {
-  const ua = navigator.userAgent;
-  if (/iPhone/.test(ua)) return { deviceName: "iPhone", platform: "ios" };
-  if (isIos()) return { deviceName: "iPad", platform: "ipados" };
-  if (/Android/.test(ua)) return { deviceName: "Android tablet", platform: "android" };
-  return { deviceName: "Tablet", platform: "web" };
+  const narrow =
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 700px)").matches
+      : false;
+  return detectCompanionDevice(navigator.userAgent, navigator.maxTouchPoints, narrow);
 }
 
 async function postJson<T>(path: string, body: unknown, token?: string): Promise<T> {

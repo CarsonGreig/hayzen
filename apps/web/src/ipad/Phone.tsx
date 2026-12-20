@@ -8,13 +8,13 @@ import {
   type DayEntry,
   buildDayTimeline,
 } from "@hayzen/core";
-import { BookOpen, CalendarDays, Sparkles, type LucideIcon } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { BookOpen, CalendarDays, LogOut, RefreshCw, Sparkles, type LucideIcon } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { HayzenMark } from "~/components/HayzenMark";
 import { COURSE_COLOR, cx, dueLabel, formatDay } from "~/lib/format";
 import { findNextClass } from "~/lib/schedule";
 import { todayLead } from "~/lib/todayLead";
-import { errorMessage, type LiveRpcClient } from "~/rpc/client";
+import { errorMessage, type LiveRpcClient, type TransportStatus } from "~/rpc/client";
 import { AskPanel } from "./AskPanel";
 import { ChangeRow } from "./TodayList";
 import { clockOf, useClock } from "./classMode";
@@ -29,9 +29,9 @@ const TABS: ReadonlyArray<{ readonly id: Tab; readonly label: string; readonly i
     { id: "ask", label: "Ask", icon: Sparkles },
   ];
 
-const PHONE_QUERY = "(max-width: 700px)";
+export const PHONE_QUERY = "(max-width: 700px), (max-height: 500px) and (pointer: coarse)";
 
-/** True on a phone-sized screen, following rotation and window resizes. */
+/** True on a phone-sized screen, including phones rotated to landscape. */
 export function usePhone(): boolean {
   const [phone, setPhone] = useState(() => window.matchMedia(PHONE_QUERY).matches);
   useEffect(() => {
@@ -43,43 +43,117 @@ export function usePhone(): boolean {
   return phone;
 }
 
+function useStatus(transport: LiveRpcClient): TransportStatus {
+  const [status, setStatus] = useState(transport.status);
+  useEffect(() => transport.onStatus(setStatus), [transport]);
+  return status;
+}
+
 /** The phone: what's next, how each course stands, and Ask. Writing on pages stays on the iPad. */
-export function PhoneApp({ transport }: { readonly transport: LiveRpcClient }) {
+export function PhoneApp({
+  transport,
+  onForgetDevice,
+}: {
+  readonly transport: LiveRpcClient;
+  readonly onForgetDevice: () => Promise<void>;
+}) {
   const [tab, setTab] = useState<Tab>("today");
+  const [askMounted, setAskMounted] = useState(false);
   const [semester, setSemester] = useState<SemesterView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    const load = () =>
-      transport.call("semester.get").then(
-        (s) => {
-          setSemester(s);
-          setError(null);
-        },
-        (err) => setError(errorMessage(err)),
-      );
-    void load();
-    return transport.subscribe("semester.subscribe", {}, () => void load());
+  const [confirmForget, setConfirmForget] = useState(false);
+  const [forgetting, setForgetting] = useState(false);
+  const status = useStatus(transport);
+
+  const load = useCallback(async () => {
+    try {
+      const next = await transport.call("semester.get");
+      setSemester(next);
+      setError(null);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
   }, [transport]);
 
+  useEffect(() => {
+    if (status.kind === "open") void load();
+  }, [status.kind, load]);
+
+  useEffect(
+    () => transport.subscribe("semester.subscribe", {}, () => void load()),
+    [transport, load],
+  );
+
+  const selectTab = (next: Tab) => {
+    if (next === "ask") setAskMounted(true);
+    setTab(next);
+  };
+
+  const forget = async () => {
+    setForgetting(true);
+    try {
+      await onForgetDevice();
+    } finally {
+      setForgetting(false);
+      setConfirmForget(false);
+    }
+  };
+
+  const offlineBanner =
+    status.kind === "reconnecting" ? (
+      <div className="flex flex-none items-center justify-between gap-2 border-b border-border bg-muted/60 px-4 py-2 text-xs text-muted-foreground">
+        <span>Reconnecting to your computer…</span>
+        <button
+          type="button"
+          onClick={() => transport.retryNow()}
+          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 py-1 font-medium text-foreground"
+        >
+          <RefreshCw className="size-3" /> Retry
+        </button>
+      </div>
+    ) : null;
+
   return (
-    <div className="flex h-full flex-col bg-background text-foreground">
-      {tab === "ask" ? (
-        <div className="relative min-h-0 flex-1">
+    <div className="hz-safe-top flex h-full flex-col bg-background text-foreground">
+      {offlineBanner}
+      {askMounted && (
+        <div className={cx("relative min-h-0 flex-1", tab !== "ask" && "hidden")}>
           <AskPanel
             full
             transport={transport}
             selection={null}
             onSelectionUsed={() => undefined}
-            onOpenMaterial={() => undefined}
             onClose={() => setTab("today")}
           />
         </div>
-      ) : (
-        <main className="hz-safe-top min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-8">
+      )}
+      {tab !== "ask" && (
+        <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-8">
           {!semester ? (
-            <p className="pt-16 text-center text-sm text-muted-foreground">{error ?? "Loading…"}</p>
+            <div className="pt-16 text-center text-sm text-muted-foreground">
+              <p>{error ?? "Loading…"}</p>
+              {error && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    transport.retryNow();
+                    void load();
+                  }}
+                  className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground"
+                >
+                  <RefreshCw className="size-3.5" /> Try again
+                </button>
+              )}
+            </div>
           ) : tab === "today" ? (
-            <TodayTab semester={semester} transport={transport} />
+            <TodayTab
+              semester={semester}
+              confirmForget={confirmForget}
+              forgetting={forgetting}
+              onRequestForget={() => setConfirmForget((v) => !v)}
+              onCancelForget={() => setConfirmForget(false)}
+              onConfirmForget={() => void forget()}
+            />
           ) : (
             <CoursesTab semester={semester} />
           )}
@@ -93,7 +167,7 @@ export function PhoneApp({ transport }: { readonly transport: LiveRpcClient }) {
           <button
             key={id}
             type="button"
-            onClick={() => setTab(id)}
+            onClick={() => selectTab(id)}
             aria-current={tab === id ? "page" : undefined}
             className={cx(
               "flex h-14 flex-1 cursor-pointer flex-col items-center justify-center gap-0.5 text-[0.7rem]",
@@ -111,10 +185,18 @@ export function PhoneApp({ transport }: { readonly transport: LiveRpcClient }) {
 
 function TodayTab({
   semester,
-  transport,
+  confirmForget,
+  forgetting,
+  onRequestForget,
+  onCancelForget,
+  onConfirmForget,
 }: {
   readonly semester: SemesterView;
-  readonly transport: LiveRpcClient;
+  readonly confirmForget: boolean;
+  readonly forgetting: boolean;
+  readonly onRequestForget: () => void;
+  readonly onCancelForget: () => void;
+  readonly onConfirmForget: () => void;
 }) {
   const changes = semester.changes.filter((c) => c.status === "pending");
   const now = useClock();
@@ -139,7 +221,41 @@ function TodayTab({
   return (
     <>
       <header className="pb-5 pt-6">
-        <HayzenMark className="mb-5 h-5 w-6" />
+        <div className="mb-5 flex items-center justify-between gap-2">
+          <HayzenMark className="h-5 w-6" />
+          <button
+            type="button"
+            onClick={onRequestForget}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <LogOut className="size-3.5" /> Unpair
+          </button>
+        </div>
+        {confirmForget && (
+          <div
+            role="alert"
+            className="mb-4 rounded-xl border border-border bg-card/60 p-3 text-xs text-foreground"
+          >
+            <p>Forget this phone? You can pair it again anytime from Settings on your computer.</p>
+            <div className="mt-2.5 flex gap-2">
+              <button
+                type="button"
+                disabled={forgetting}
+                onClick={onConfirmForget}
+                className="h-8 cursor-pointer rounded-lg bg-(--button) px-3 font-semibold text-(--button-foreground) ring-1 ring-(--button-edge) disabled:opacity-60"
+              >
+                {forgetting ? "Unpairing…" : "Forget device"}
+              </button>
+              <button
+                type="button"
+                onClick={onCancelForget}
+                className="h-8 cursor-pointer rounded-lg px-3 font-medium text-muted-foreground hover:bg-accent"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
         <p className="text-xs text-muted-foreground">
           {formatDay(local.date, { weekday: "long", month: "long", day: "numeric" })}
         </p>
@@ -151,18 +267,24 @@ function TodayTab({
       </header>
       {changes.length > 0 && (
         <section className="mt-2">
-          <h2 className="mb-1 text-xs font-medium text-muted-foreground">Needs your OK</h2>
+          <h2 className="mb-1 text-xs font-medium text-muted-foreground">
+            Pending in Inbox · review on your computer
+          </h2>
           <ul className="divide-y divide-border/70">
             {changes.slice(0, 3).map((c) => (
               <ChangeRow
                 key={c.id}
                 change={c}
                 course={semester.courses.find((x) => x.id === c.courseId)}
-                transport={transport}
                 label={false}
               />
             ))}
           </ul>
+          {changes.length > 3 && (
+            <p className="pt-1 text-xs text-muted-foreground">
+              {changes.length - 3} more in Inbox on your computer.
+            </p>
+          )}
         </section>
       )}
       <DayList title="Today" entries={today} isToday />
@@ -276,35 +398,44 @@ function CoursesTab({ semester }: { readonly semester: SemesterView }) {
   return (
     <>
       <h1 className="pb-4 pt-6 font-display text-[1.6rem] font-bold">Courses</h1>
-      <ul className="divide-y divide-border/70">
-        {rows.map(({ course, percent, next }) => (
-          <li key={course.id} className="flex gap-3 py-3">
-            <span
-              aria-hidden
-              className={cx("mt-1 h-9 w-1 flex-none rounded-full", COURSE_COLOR[course.color].bar)}
-            />
-            <div className="min-w-0 flex-1">
-              <p className="flex items-baseline gap-2">
-                <span
-                  className={cx(
-                    "font-mono text-[0.85rem] font-semibold",
-                    COURSE_COLOR[course.color].text,
-                  )}
-                >
-                  {course.code}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-sm">{course.name}</span>
-                {percent !== null && (
-                  <span className="flex-none text-sm tabular-nums">{percent.toFixed(1)}%</span>
+      {rows.length === 0 ? (
+        <p className="py-4 text-sm text-muted-foreground">
+          No courses yet. Connect your university in Hayzen on your computer.
+        </p>
+      ) : (
+        <ul className="divide-y divide-border/70">
+          {rows.map(({ course, percent, next }) => (
+            <li key={course.id} className="flex gap-3 py-3">
+              <span
+                aria-hidden
+                className={cx(
+                  "mt-1 h-9 w-1 flex-none rounded-full",
+                  COURSE_COLOR[course.color].bar,
                 )}
-              </p>
-              <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                {next ? `Next: ${next.title} · ${dueLabel(next.due, now, tz)}` : "Nothing due"}
-              </p>
-            </div>
-          </li>
-        ))}
-      </ul>
+              />
+              <div className="min-w-0 flex-1">
+                <p className="flex items-baseline gap-2">
+                  <span
+                    className={cx(
+                      "font-mono text-[0.85rem] font-semibold",
+                      COURSE_COLOR[course.color].text,
+                    )}
+                  >
+                    {course.code}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-sm">{course.name}</span>
+                  {percent !== null && (
+                    <span className="flex-none text-sm tabular-nums">{percent.toFixed(1)}%</span>
+                  )}
+                </p>
+                <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                  {next ? `Next: ${next.title} · ${dueLabel(next.due, now, tz)}` : "Nothing due"}
+                </p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
     </>
   );
 }

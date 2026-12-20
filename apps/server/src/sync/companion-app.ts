@@ -61,7 +61,7 @@ function resolveInside(root: string, rel: string): string | null {
   return target;
 }
 
-/** Handles every `/ipad` route. Returns false when the path isn't the companion's. */
+/** Handles every `/ipad` (and `/mobile` / `/phone` redirect) route. Returns false when the path isn't the companion's. */
 export function handleCompanionApp(
   req: IncomingMessage,
   res: ServerResponse,
@@ -69,14 +69,16 @@ export function handleCompanionApp(
   appDir: string | undefined,
 ): boolean {
   const path = url.pathname;
-  if (path !== "/ipad" && !path.startsWith("/ipad/")) return false;
+  const isAlias =
+    path === "/mobile" || path === "/mobile/" || path === "/phone" || path === "/phone/";
+  if (!isAlias && path !== "/ipad" && !path.startsWith("/ipad/")) return false;
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.writeHead(405, { allow: "GET, HEAD" });
     res.end();
     return true;
   }
-  if (path === "/ipad") {
-    // Relative asset URLs (`./assets/…`) need the trailing slash.
+  if (path === "/ipad" || isAlias) {
+    // Relative asset URLs (`./assets/…`) need the trailing slash, and mobile aliases share `/ipad/`.
     res.writeHead(308, { location: `/ipad/${url.search}` });
     res.end();
     return true;

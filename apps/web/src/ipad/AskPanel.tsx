@@ -38,7 +38,7 @@ export function AskPanel({
   /** The newest lasso, waiting to be asked about. */
   readonly selection: ChatContextItem | null;
   readonly onSelectionUsed: () => void;
-  readonly onOpenMaterial: (materialId: string, page: number) => void;
+  readonly onOpenMaterial?: ((materialId: string, page: number) => void) | undefined;
   readonly onClose: () => void;
 }) {
   const [turns, setTurns] = useState<ReadonlyArray<Turn>>([]);
@@ -116,22 +116,27 @@ export function AskPanel({
 
   const renderers: ChatMarkdownRenderers = {
     cite: () => null,
-    material: (materialId, page) => (
-      <button
-        type="button"
-        onClick={() => onOpenMaterial(materialId, page)}
-        className="mx-0.5 inline-flex cursor-pointer items-center rounded bg-primary/10 px-1.5 text-[0.75rem] font-medium text-primary"
-      >
-        p.{page}
-      </button>
-    ),
+    material: (materialId, page) =>
+      onOpenMaterial ? (
+        <button
+          type="button"
+          onClick={() => onOpenMaterial(materialId, page)}
+          className="mx-0.5 inline-flex cursor-pointer items-center rounded bg-primary/10 px-1.5 text-[0.75rem] font-medium text-primary"
+        >
+          p.{page}
+        </button>
+      ) : (
+        <span className="mx-0.5 inline-flex items-center rounded bg-primary/10 px-1.5 text-[0.75rem] font-medium text-primary">
+          p.{page}
+        </span>
+      ),
   };
 
   return (
     <aside
       className={cx(
-        "hz-safe-top absolute inset-y-0 right-0 z-40 flex flex-col bg-background",
-        full ? "left-0" : "w-[min(27rem,94vw)] border-l border-border shadow-2xl",
+        "absolute inset-y-0 right-0 z-40 flex flex-col bg-background",
+        full ? "left-0" : "hz-safe-top w-[min(27rem,94vw)] border-l border-border shadow-2xl",
       )}
     >
       <div className="flex h-12 flex-none items-center gap-2 px-3">
@@ -209,7 +214,7 @@ export function AskPanel({
         )}
       </div>
 
-      <div className="hz-safe-bottom flex-none border-t border-border/70 p-3">
+      <div className={cx("flex-none border-t border-border/70 p-3", !full && "hz-safe-bottom")}>
         {selection && (
           <div className="mb-2">
             <SelectionPreview item={selection} />
@@ -239,8 +244,14 @@ export function AskPanel({
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             rows={1}
-            placeholder={selection ? "Ask about what you circled…" : "Ask a follow-up…"}
-            className="max-h-32 min-h-11 flex-1 resize-none rounded-xl border border-input bg-background px-3 py-2.5 text-[0.95rem] outline-none focus:border-ring"
+            placeholder={
+              selection
+                ? "Ask about what you circled…"
+                : turns.length === 0
+                  ? "Ask Hayzen…"
+                  : "Ask a follow-up…"
+            }
+            className="max-h-32 min-h-11 flex-1 resize-none rounded-xl border border-input bg-background px-3 py-2.5 text-base outline-none focus:border-ring"
           />
           {running ? (
             <button

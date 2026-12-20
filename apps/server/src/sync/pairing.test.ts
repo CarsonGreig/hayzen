@@ -431,6 +431,12 @@ describe("HTTP pairing → paired device access", () => {
       if (!wipe.ok) expect(wipe.error.code).toBe("Unauthorized");
       const reveal = await client.call("mcp.revealConfig");
       expect(reveal.ok).toBe(false);
+      const approve = await client.call("change.approve", { id: "chg_1" });
+      expect(approve.ok).toBe(false);
+      if (!approve.ok) expect(approve.error.code).toBe("Unauthorized");
+      const dismiss = await client.call("change.dismiss", { id: "chg_1" });
+      expect(dismiss.ok).toBe(false);
+      if (!dismiss.ok) expect(dismiss.error.code).toBe("Unauthorized");
 
       const upsert = await client.call("annotations.upsert", {
         materialId: "mat_demo_fsm",
@@ -651,6 +657,11 @@ describe("/ipad companion app hosting", () => {
       const redirect = await fetch(`${base}/ipad?code=abc`, { redirect: "manual" });
       expect(redirect.status).toBe(308);
       expect(redirect.headers.get("location")).toBe("/ipad/?code=abc");
+      for (const alias of ["/mobile", "/mobile/", "/phone", "/phone/"]) {
+        const res = await fetch(`${base}${alias}?code=123456`, { redirect: "manual" });
+        expect(res.status).toBe(308);
+        expect(res.headers.get("location")).toBe("/ipad/?code=123456");
+      }
 
       const page = await fetch(`${base}/ipad/`);
       expect(page.status).toBe(200);

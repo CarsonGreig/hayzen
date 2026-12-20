@@ -860,7 +860,6 @@ export function Workspace({
                     <CalendarDays className="size-4.5 text-muted-foreground" /> Calendar
                   </button>
                   <TodayList
-                    transport={transport}
                     semester={semester}
                     today={today}
                     nowMin={local.minutesOfDay}

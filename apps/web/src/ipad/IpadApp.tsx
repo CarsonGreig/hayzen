@@ -114,10 +114,10 @@ function Session({
       if (s.kind === "unauthorized") {
         clearToken();
         void purgeCompanionOfflineSession().then(
-          () => onUnpaired("This iPad isn't paired anymore. Local offline data was cleared."),
+          () => onUnpaired("This device isn't paired anymore. Local offline data was cleared."),
           () =>
             onUnpaired(
-              "This iPad was unpaired. To remove any remaining offline data, clear Hayzen’s site storage.",
+              "This device was unpaired. To remove any remaining offline data, clear Hayzen’s site storage.",
             ),
         );
       }
@@ -130,19 +130,24 @@ function Session({
     };
     window.addEventListener("storage", changed);
     return () => {
+      window.removeEventListener("storage", changed);
       off();
       transport.stop();
     };
-  }, [transport, onUnpaired]);
+  }, [transport, token, onUnpaired]);
   const phone = usePhone();
-  const forgetDevice = async () => {
+  const forgetDevice = useCallback(async () => {
     transport.stop();
     clearToken();
-    await purgeCompanionOfflineSession();
-    onUnpaired("This device was forgotten. Pair it again to reconnect.");
-  };
+    try {
+      await purgeCompanionOfflineSession();
+      onUnpaired("This device was forgotten. Pair it again to reconnect.");
+    } catch {
+      onUnpaired("This device was forgotten. Clear site storage if offline data remains.");
+    }
+  }, [transport, onUnpaired]);
   return phone ? (
-    <PhoneApp transport={transport} />
+    <PhoneApp transport={transport} onForgetDevice={forgetDevice} />
   ) : (
     <Workspace transport={transport} onForgetDevice={forgetDevice} />
   );
@@ -210,14 +215,14 @@ function PairScreen({
         <Title
           mark={message ? <Mascot pose="reauth" className="-mb-2 -ml-3 size-24" /> : undefined}
         >
-          {message ? "Pair this iPad again" : "Connect to your computer"}
+          {message ? "Pair this device again" : "Connect to your computer"}
         </Title>
         <ol className="mt-6 space-y-3.5 text-[0.9rem] text-foreground/85">
           <li className="flex items-center gap-3">
             <Step n={1} />
             <span>
               On your computer, open Hayzen, then{" "}
-              <span className="font-bold text-foreground">Settings → iPad & Tablets</span>
+              <span className="font-bold text-foreground">Settings → iPad &amp; Mobile</span>
             </span>
           </li>
           <li className="flex items-center gap-3">
@@ -227,42 +232,40 @@ function PairScreen({
             </span>
           </li>
           <li className="flex items-center gap-3">
-            <Step n={3} /> Point this iPad's Camera at it
+            <Step n={3} /> Point your camera at it
           </li>
         </ol>
-        {isStandalone() && (
-          <form
-            className="mt-8 space-y-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void submit();
-            }}
+        <form
+          className="mt-8 space-y-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          <label className="block text-xs font-medium text-muted-foreground" htmlFor="pair-code">
+            Or type the pairing code shown under the QR code
+          </label>
+          <input
+            id="pair-code"
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={7}
+            placeholder="123 456"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            className="h-11 w-full rounded-[10px] border-[1.5px] border-input bg-background px-3 font-mono text-base tracking-widest outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+          <button
+            type="submit"
+            disabled={busy || !code.trim()}
+            className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-[10px] border-[1.5px] border-(--button-edge) bg-(--button) text-sm font-semibold text-(--button-foreground) disabled:opacity-60"
           >
-            <label className="block text-xs font-medium text-muted-foreground" htmlFor="pair-code">
-              Or type the pairing code shown under the QR code
-            </label>
-            <input
-              id="pair-code"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={7}
-              placeholder="123 456"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              className="h-11 w-full rounded-[10px] border-[1.5px] border-input bg-background px-3 font-mono text-base tracking-widest outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-            <button
-              type="submit"
-              disabled={busy || !code.trim()}
-              className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-[10px] border-[1.5px] border-(--button-edge) bg-(--button) text-sm font-semibold text-(--button-foreground) disabled:opacity-60"
-            >
-              {busy && <Loader2 className="size-4 animate-spin" />} Connect
-            </button>
-          </form>
-        )}
+            {busy && <Loader2 className="size-4 animate-spin" />} Connect
+          </button>
+        </form>
         {error && <p className="mt-4 text-sm text-destructive-foreground">{error}</p>}
       </div>
     </Centered>

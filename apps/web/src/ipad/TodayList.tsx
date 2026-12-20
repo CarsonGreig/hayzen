@@ -1,20 +1,16 @@
 import type { Change, Course, SemesterView } from "@hayzen/contracts";
 import type { DayEntry } from "@hayzen/core";
-import { useState } from "react";
 import { COURSE_COLOR, cx } from "~/lib/format";
-import { errorMessage, type LiveRpcClient } from "~/rpc/client";
 import { clockOf } from "./classMode";
 import { Mascot } from "~/components/Mascot";
 
-/** The rest of today, then the changes waiting for an OK, for the top of the library. */
+/** The rest of today, then pending Inbox changes (read-only on companion devices), for the top of the library. */
 export function TodayList({
-  transport,
   semester,
   today,
   nowMin,
   changes,
 }: {
-  readonly transport: LiveRpcClient;
   readonly semester: SemesterView;
   readonly today: ReadonlyArray<DayEntry>;
   readonly nowMin: number;
@@ -79,13 +75,14 @@ export function TodayList({
             key={c.id}
             change={c}
             course={semester.courses.find((x) => x.id === c.courseId)}
-            transport={transport}
           />
         ))}
       </ul>
-      {changes.length > 3 && (
+      {changes.length > 0 && (
         <p className="pt-2 text-xs text-muted-foreground">
-          {changes.length - 3} more on your computer's Inbox.
+          {changes.length > 3
+            ? `${changes.length - 3} more waiting — review in Inbox on your computer.`
+            : "Review in Inbox on your computer."}
         </p>
       )}
     </section>
@@ -101,34 +98,20 @@ function Code({ course }: { readonly course: Course | undefined }) {
   );
 }
 
-/** One change waiting for an OK, with Update and Keep current. */
+/** One pending Inbox change shown read-only on companion devices (approvals stay desktop-only). */
 export function ChangeRow({
   change,
   course,
-  transport,
   label = true,
 }: {
   readonly change: Change;
   readonly course: Course | undefined;
-  readonly transport: LiveRpcClient;
   readonly label?: boolean;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const act = async (method: "change.approve" | "change.dismiss") => {
-    setBusy(true);
-    setError(null);
-    try {
-      await transport.call(method, { id: change.id });
-    } catch (err) {
-      setError(errorMessage(err));
-      setBusy(false);
-    }
-  };
   const isNew = change.field === "new_assessment" || change.field === "new_task";
   return (
     <li className="flex gap-3 py-2">
-      {label && <span className="w-14 flex-none text-xs text-muted-foreground">Needs OK</span>}
+      {label && <span className="w-14 flex-none text-xs text-muted-foreground">Inbox</span>}
       <div className="min-w-0 flex-1">
         <p>
           <Code course={course} /> {change.entityTitle}
@@ -143,25 +126,6 @@ export function ChangeRow({
             </>
           )}
         </p>
-        <div className="mt-2 flex gap-1.5">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void act("change.approve")}
-            className="h-8 cursor-pointer rounded-lg bg-(--button) px-3 text-xs font-semibold text-(--button-foreground) ring-1 ring-(--button-edge) disabled:opacity-60"
-          >
-            {isNew ? "Add" : "Update"}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void act("change.dismiss")}
-            className="h-8 cursor-pointer rounded-lg px-3 text-xs font-medium text-muted-foreground hover:bg-accent disabled:opacity-60"
-          >
-            {isNew ? "Skip" : "Keep current"}
-          </button>
-        </div>
-        {error && <p className="mt-1 text-xs text-destructive-foreground">{error}</p>}
       </div>
     </li>
   );
