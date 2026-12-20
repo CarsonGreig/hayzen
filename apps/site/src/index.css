@@ -121,13 +121,14 @@
 
   /* A word set in reverse, like the app's selected folder tab: white block, black ink. */
   .marker {
+    display: inline-block;
     white-space: nowrap;
     background: var(--color-foreground);
     color: #000;
-    padding: 0 0.14em 0.03em;
-    margin: 0 -0.02em;
-    border-radius: 0.1em;
-    box-decoration-break: clone;
+    line-height: 0.86;
+    padding: 0.04em 0.14em 0.09em;
+    margin-top: 0.08em;
+    border-radius: 0.09em;
   }
 
   .eyebrow {
