@@ -1,21 +1,17 @@
 @import "tailwindcss";
-@import "@fontsource/zilla-slab/600.css";
-@import "@fontsource/zilla-slab/700.css";
-@import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 
-/* The site is always dark; shadcn components key their dark styles off `.dark` on <html>. */
+/* The site stays in Hayzen's monochrome folder dark look; components key dark styles off `.dark`. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
- * hayzen.ca, folder edition: the app's stock look on dark (apps/web/src/styles/themes.css,
- * html.dark[data-folder]). Black and white only, Zilla Slab for titles, Geist for reading,
- * 1.5px rules. The only colour on the page is inside the app screenshots.
+ * hayzen.ca, folder edition: Hayzen's monochrome dark palette (#000 / #0c0c0c / #f2f2f2, 1.5px rules),
+ * set in Allo for display and reading with a subtle print-paper grain and wide editorial cadence.
  */
 @theme {
   --color-background: #000;
   --color-foreground: #f2f2f2;
-  --color-surface: #0c0c0c;
+  --color-surface: #0b0b0b;
   --color-surface-2: #121212;
   --color-border: #222;
   --color-border-strong: #3a3a3a;
@@ -26,17 +22,18 @@
   --color-ok: #f2f2f2;
   --color-warn: #d4d4d4;
 
-  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Zilla Slab", Rockwell, "Roboto Slab", Georgia, serif;
-  --font-mono: "Geist Mono Variable", ui-monospace, "SFMono-Regular", monospace;
+  --font-sans: "Allo", "Allo Fallback", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display:
+    "Allo", "Allo Fallback", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SFMono-Regular", Menlo, monospace;
 
-  --animate-rise: rise 0.9s cubic-bezier(0.2, 0.7, 0.1, 1) both;
+  --animate-rise: rise 0.75s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes rise {
   from {
     opacity: 0;
-    transform: translateY(18px);
+    transform: translateY(16px);
   }
   to {
     opacity: 1;
@@ -47,19 +44,37 @@
 @layer base {
   :root {
     color-scheme: dark;
+    --site-max: 1320px;
+    --site-gutter: clamp(18px, 3.2vw, 40px);
+    --site-section: clamp(80px, 7.5vw, 144px);
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   }
   html {
     scroll-behavior: smooth;
+    scroll-padding-top: 84px;
     -webkit-text-size-adjust: 100%;
+    overscroll-behavior-y: none;
   }
   body {
-    background: var(--color-background);
+    background-color: var(--color-background);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.045'/%3E%3C/svg%3E");
+    background-size: 180px 180px;
     color: var(--color-foreground);
     font-family: var(--font-sans);
+    font-weight: 420;
+    line-height: 1.55;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
-    overflow-x: hidden;
+    overflow-x: clip;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
   }
   ::selection {
     background: var(--color-highlight);
@@ -85,21 +100,40 @@
 }
 
 @layer components {
-  /* A word set in reverse, like the app's selected tab: white block, black ink. */
+  .wrap {
+    width: 100%;
+    max-width: var(--site-max);
+    padding-inline: var(--site-gutter);
+    margin-inline: auto;
+  }
+
+  .section-pad {
+    padding-block: var(--site-section);
+  }
+
+  .poster {
+    font-family: var(--font-display);
+    font-weight: 740;
+    letter-spacing: -0.028em;
+    line-height: 0.96;
+    font-kerning: normal;
+  }
+
+  /* A word set in reverse, like the app's selected folder tab: white block, black ink. */
   .marker {
     white-space: nowrap;
     background: var(--color-foreground);
     color: #000;
-    padding: 0 0.12em;
-    margin: 0 -0.04em;
-    border-radius: 0.08em;
+    padding: 0 0.14em 0.03em;
+    margin: 0 -0.02em;
+    border-radius: 0.1em;
     box-decoration-break: clone;
   }
 
   .eyebrow {
     font-family: var(--font-mono);
     font-size: 11px;
-    letter-spacing: 0.18em;
+    letter-spacing: 0.14em;
     text-transform: uppercase;
     color: var(--color-muted-foreground);
   }
@@ -107,7 +141,13 @@
   .card {
     background: var(--color-surface);
     border: 1.5px solid var(--color-border);
-    border-radius: 14px;
+    border-radius: 16px;
+  }
+
+  .paper-band {
+    background-color: #070707;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.055'/%3E%3C/svg%3E");
+    background-size: 180px 180px;
   }
 
   /* A screenshot of the app, framed like a window with the app's 1.5px rule. */
@@ -115,13 +155,13 @@
     display: block;
     width: 100%;
     height: auto;
-    border: 1.5px solid #333;
+    border: 1.5px solid #2e2e2e;
     border-radius: 14px;
-    background: #fff;
-    box-shadow: 0 30px 80px -30px rgb(255 255 255 / 0.12);
+    background: #0c0c0c;
+    box-shadow: 0 36px 90px -36px rgb(255 255 255 / 0.1);
   }
 
-  /* The mascot is black line art; on this black page it is drawn in white. */
+  /* The mascot is black line art; on this dark canvas it is drawn in white. */
   .mascot {
     filter: invert(1);
     user-select: none;
@@ -129,52 +169,71 @@
   }
 
   .btn-primary {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
     display: inline-flex;
     align-items: center;
-    gap: 0.55rem;
-    height: 44px;
-    padding: 0 1.1rem;
-    border-radius: 10px;
+    justify-content: center;
+    gap: 0.6rem;
+    height: 48px;
+    padding: 0 1.25rem;
+    border-radius: 11px;
     background: var(--color-foreground);
     color: #000;
-    font-weight: 600;
+    font-weight: 640;
     font-size: 15px;
-    transition: background 0.2s ease;
+    letter-spacing: -0.012em;
+    transition:
+      transform 140ms var(--ease-out),
+      background-color 180ms var(--ease-out);
   }
-  .btn-primary:hover {
-    background: #fff;
+  .btn-primary::before {
+    content: "";
+    position: absolute;
+    inset: -2px -24px;
+    z-index: -1;
+    background: #ffffff;
+    transform: translateX(-106%) skewX(-12deg);
+    transition: transform 240ms var(--ease-out);
+  }
+  @media (hover: hover) {
+    .btn-primary:hover::before {
+      transform: translateX(0) skewX(-12deg);
+    }
+  }
+  .btn-primary:active {
+    transform: scale(0.97);
   }
 
   .btn-ghost {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 0.55rem;
-    height: 44px;
-    padding: 0 1.05rem;
-    border-radius: 10px;
-    border: 1.5px solid var(--color-border-strong);
+    height: 48px;
+    padding: 0 1.2rem;
+    border-radius: 11px;
+    background: var(--color-surface);
     color: var(--color-foreground);
-    font-weight: 500;
+    border: 1.5px solid var(--color-border-strong);
+    font-weight: 560;
     font-size: 15px;
+    letter-spacing: -0.01em;
     transition:
-      background 0.2s ease,
-      border-color 0.2s ease;
+      background-color 140ms var(--ease-out),
+      border-color 140ms var(--ease-out),
+      transform 140ms var(--ease-out);
   }
   .btn-ghost:hover {
-    background: #111;
-    border-color: #555;
+    background: var(--color-surface-2);
+    border-color: #5c5c5c;
+  }
+  .btn-ghost:active {
+    transform: scale(0.97);
   }
 
-  .kbd {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    padding: 2px 6px;
-    border-radius: 6px;
-    border: 1px solid var(--color-border-strong);
-    background: #111;
+  .tabular {
+    font-variant-numeric: tabular-nums;
   }
-}
-
-@utility tabular {
-  font-variant-numeric: tabular-nums;
 }

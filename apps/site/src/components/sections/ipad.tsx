@@ -1,72 +1,71 @@
-import notes from "@/assets/mascot/notes.webp";
 import ipad from "@/assets/shots/ipad.webp";
 import phone from "@/assets/shots/phone.webp";
 
-const STEPS = [
-  { k: "Pair", v: "Scan the QR code from Hayzen on your laptop while both are on the same Wi-Fi." },
-  { k: "Install", v: "Tap Add to Home Screen in Safari. No App Store, Mac or developer account." },
+const HIGHLIGHTS = [
   {
-    k: "Write",
-    v: "When class starts, the lecture opens beside today's notebook. Your Apple Pencil notes sync back to the laptop.",
+    k: "Write on lectures",
+    v: "Apple Pencil ink on synced PDFs, plus lined, grid, dotted, or blank notebooks organized by class.",
   },
-];
+  {
+    k: "Follow mode",
+    v: "Turn on Follow on desktop to stay synced to the exact slide your iPad is on, or open desktop slides on iPad in one tap.",
+  },
+  {
+    k: "Works offline",
+    v: "Pin PDFs and notebooks, review FSRS flashcards with your laptop shut, and sync drafts back automatically on Wi-Fi or Tailscale.",
+  },
+  {
+    k: "Zero App Store friction",
+    v: "Scan a 5-minute pairing QR code in Safari and add to Home Screen. Scoped study access only, never keys or university cookies.",
+  },
+] as const;
 
 export function Ipad() {
   return (
-    <section id="ipad" className="scroll-mt-24 border-y-[1.5px] border-border bg-surface">
-      <div className="mx-auto max-w-6xl px-4 py-24 sm:py-32">
-        <div className="flex items-end gap-6">
-          <div className="flex-1">
-            <p className="eyebrow">iPad and phone</p>
-            <h2 className="mt-3 max-w-2xl font-display text-4xl font-bold text-balance sm:text-5xl">
-              Take your notes where the lecture is.
+    <section id="ipad" className="paper-band section-pad border-t-[1.5px] border-border">
+      <div className="wrap">
+        <div className="grid gap-12 lg:grid-cols-12 lg:items-center">
+          <div className="lg:col-span-5">
+            <p className="eyebrow">iPad &amp; phone companion</p>
+            <h2 className="poster mt-3 text-[clamp(2.25rem,1.4rem+3.2vw,4.1rem)]">
+              On your laptop, and in your backpack.
             </h2>
+            <p className="mt-5 text-[16px] leading-relaxed text-muted-foreground">
+              Pair an iPad or phone directly to your desktop over local Wi-Fi or Tailscale. No cloud
+              account, no sync subscription, and full offline study support.
+            </p>
+
+            <dl className="mt-9 divide-y border-y border-border">
+              {HIGHLIGHTS.map((item) => (
+                <div key={item.k} className="py-4">
+                  <dt className="font-display text-[17px] font-bold tracking-[-0.02em] text-foreground">
+                    {item.k}
+                  </dt>
+                  <dd className="mt-1 text-[14.5px] leading-relaxed text-muted-foreground">
+                    {item.v}
+                  </dd>
+                </div>
+              ))}
+            </dl>
           </div>
-          <img
-            src={notes}
-            alt=""
-            width={256}
-            height={256}
-            className="mascot hidden w-32 sm:block"
-          />
-        </div>
 
-        <ol className="mt-10 grid gap-6 md:grid-cols-3">
-          {STEPS.map((s, i) => (
-            <li key={s.k} className="border-t-[1.5px] border-border pt-4">
-              <div className="flex items-baseline gap-3">
-                <span className="font-mono text-[12px] text-muted-foreground">0{i + 1}</span>
-                <span className="font-display text-[21px] font-bold">{s.k}</span>
-              </div>
-              <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">{s.v}</p>
-            </li>
-          ))}
-        </ol>
-
-        <div className="relative mt-14 pr-[12%]">
-          <div className="rounded-[34px] border-[1.5px] border-[#333] bg-[#121212] p-3 sm:p-5">
+          <div className="relative lg:col-span-7">
             <img
               src={ipad}
-              width={1176}
-              height={761}
-              className="block h-auto w-full rounded-[18px]"
-              alt="Hayzen on an iPad during class: the STAT 2507 lecture slides beside a handwritten notebook page about the Central Limit Theorem."
+              width={1366}
+              height={1024}
+              alt="Hayzen iPad companion showing a lecture PDF beside handwritten Apple Pencil notes."
+              className="shot w-[92%]"
             />
-          </div>
-          <div className="absolute -bottom-8 right-0 w-[22%] rounded-[28px] border-[1.5px] border-[#333] bg-[#121212] p-1.5 sm:p-2.5">
             <img
               src={phone}
-              width={390}
-              height={844}
-              className="block h-auto w-full rounded-[20px]"
-              alt="Hayzen on a phone: today's classes and tomorrow's timetable."
+              width={430}
+              height={932}
+              alt="Hayzen phone companion showing Today agenda and flashcard reviews."
+              className="shot absolute -bottom-6 right-0 w-[28%] min-w-[116px] max-w-[200px] border-border-strong shadow-2xl"
             />
           </div>
         </div>
-
-        <p className="mt-16 max-w-[52ch] text-[14px] leading-relaxed text-muted-foreground">
-          On a phone the same link shows Today, your courses and Ask instead of the writing desk.
-        </p>
       </div>
     </section>
   );

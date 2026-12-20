@@ -1,4 +1,6 @@
+import { Link } from "@/lib/router";
 import {
+  ANALYTICS_PRIVACY_URL,
   CONTRIBUTING_URL,
   ISSUES_URL,
   LICENSE_URL,
@@ -11,78 +13,94 @@ import { HayzenMark, Logo } from "../mark";
 
 const COLS = [
   {
-    h: "Product",
+    h: "Pages",
     links: [
-      { l: "Download", href: "#download" },
-      { l: "Features", href: "#features" },
-      { l: "User guide", href: USER_GUIDE_URL },
-      { l: "FAQ", href: "#faq" },
+      { l: "Downloads", to: "/downloads" },
+      { l: "Changelog", to: "/changelog" },
+      { l: "MCP & AI", to: "/mcp" },
+      { l: "Universities", to: "/universities" },
+      { l: "Themes", to: "/themes" },
+      { l: "Press kit", to: "/press" },
     ],
   },
   {
-    h: "Community",
+    h: "Resources",
     links: [
-      { l: "GitHub", href: REPO_URL },
-      { l: "Send feedback", href: "#feedback" },
-      { l: "Report a bug", href: `${ISSUES_URL}/new` },
-      { l: "Contribute", href: CONTRIBUTING_URL },
+      { l: "User guide", to: USER_GUIDE_URL },
+      { l: "Add your university", to: UNIVERSITIES_GUIDE_URL },
+      { l: "Security policy", to: SECURITY_URL },
+      { l: "Usage privacy", to: ANALYTICS_PRIVACY_URL },
     ],
   },
   {
-    h: "Project",
+    h: "Open Source",
     links: [
-      { l: "Add your university", href: UNIVERSITIES_GUIDE_URL },
-      { l: "Security", href: SECURITY_URL },
-      { l: "Usage privacy", href: "https://analytics.hayzen.ca/privacy" },
-      { l: "MIT License", href: LICENSE_URL },
+      { l: "GitHub repository", to: REPO_URL },
+      { l: "Report a bug", to: `${ISSUES_URL}/new` },
+      { l: "Contribute", to: CONTRIBUTING_URL },
+      { l: "MIT License", to: LICENSE_URL },
     ],
   },
-];
+] as const;
 
 export function Footer() {
   return (
     <footer className="relative overflow-hidden border-t-[1.5px] border-border bg-black">
-      <div className="mx-auto grid max-w-6xl gap-10 px-4 pt-16 sm:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_1fr]">
-        <div>
-          <Logo />
-          <p className="mt-4 max-w-[34ch] text-[14.5px] leading-relaxed text-muted-foreground">
-            A free, open-source AI workspace for university students. Built in the open, for
-            students.
-          </p>
-        </div>
-        {COLS.map((c) => (
-          <div key={c.h}>
-            <h3 className="eyebrow">{c.h}</h3>
-            <ul className="mt-4 space-y-2.5">
-              {c.links.map((l) => (
-                <li key={l.l}>
-                  <a
-                    href={l.href}
-                    {...(l.href.startsWith("http") ? { target: "_blank", rel: "noreferrer" } : {})}
-                    className="text-[14.5px] text-foreground/80 transition-colors hover:text-foreground"
-                  >
-                    {l.l}
-                  </a>
-                </li>
-              ))}
-            </ul>
+      <div className="wrap pt-16 sm:pt-20">
+        <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-12">
+          <div className="lg:col-span-5">
+            <Link to="/" aria-label="Hayzen home">
+              <Logo />
+            </Link>
+            <p className="mt-4 max-w-[36ch] text-[15px] leading-relaxed text-muted-foreground">
+              A free, open-source, local-first AI workspace for university students. One sign-in
+              syncs your semester onto your own disk, never ours.
+            </p>
+            <p className="mt-4 font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
+              Windows · macOS · Linux · iPad &amp; Phone Companion
+            </p>
           </div>
-        ))}
-      </div>
 
-      <div className="mx-auto mt-14 flex max-w-6xl flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] px-4 py-5 font-mono text-[11px] uppercase tracking-[0.16em] text-muted-foreground">
-        <span>© {new Date().getFullYear()} Hayzen contributors</span>
-        <a href="#top" className="hover:text-foreground">
-          Back to top ↑
-        </a>
+          {COLS.map((c) => (
+            <div key={c.h} className="lg:col-span-2 lg:first-of-type:col-start-7">
+              <h3 className="eyebrow">{c.h}</h3>
+              <ul className="mt-4 space-y-2.5">
+                {c.links.map((l) => (
+                  <li key={l.l}>
+                    <Link
+                      to={l.to}
+                      className="text-[14.5px] text-foreground/80 transition-colors hover:text-foreground"
+                    >
+                      {l.l}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-14 flex flex-wrap items-center justify-between gap-3 border-t border-border py-5 font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
+          <span>© {new Date().getFullYear()} Hayzen contributors · MIT Licensed</span>
+          <a
+            href="#top"
+            onClick={(e) => {
+              e.preventDefault();
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+            className="transition-colors hover:text-foreground"
+          >
+            Back to top ↑
+          </a>
+        </div>
       </div>
 
       <div
         aria-hidden
-        className="mx-auto flex max-w-6xl select-none items-end gap-[3vw] overflow-hidden px-4 pt-6 text-foreground"
+        className="wrap flex select-none items-end gap-[2.8vw] overflow-hidden pt-4 text-foreground"
       >
-        <HayzenMark className="h-[13vw] max-h-[190px] w-auto translate-y-[6%]" />
-        <span className="translate-y-[16%] font-display text-[16vw] font-bold leading-[0.8] lg:text-[230px]">
+        <HayzenMark className="h-[13vw] max-h-[196px] w-auto translate-y-[6%]" />
+        <span className="poster translate-y-[14%] text-[17vw] leading-[0.82] lg:text-[236px]">
           Hayzen
         </span>
       </div>

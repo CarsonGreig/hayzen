@@ -1,26 +1,47 @@
 import { useEffect, useState } from "react";
-import { REPO } from "./site";
+import { REPO, RELEASES_URL } from "./site";
 
 export type Platform = "windows" | "mac" | "linux";
+export type AssetVariant = "win-x64" | "mac-arm64" | "mac-x64" | "linux-appimage" | "linux-deb";
 
 export interface ReleaseAsset {
   readonly platform: Platform;
+  readonly variant: AssetVariant;
   readonly label: string;
+  readonly shortLabel: string;
+  readonly filename: string;
   readonly url: string;
   readonly sizeMb: number;
 }
 
-export interface ReleaseInfo {
+export type ChangeCategory = "new" | "faster" | "fixed" | "other";
+
+export interface ChangeItem {
+  readonly category: ChangeCategory;
+  readonly scope: string | null;
+  readonly text: string;
+  readonly prNumber: string | null;
+  readonly prUrl: string | null;
+}
+
+export interface ReleaseEntry {
+  readonly id: number;
   readonly tag: string;
+  readonly name: string;
+  readonly prerelease: boolean;
   readonly url: string;
   readonly publishedAt: string;
+  readonly body: string;
+  readonly changes: readonly ChangeItem[];
   readonly assets: readonly ReleaseAsset[];
 }
 
-export type ReleaseState =
-  | { readonly status: "loading" }
-  | { readonly status: "none" }
-  | { readonly status: "ready"; readonly release: ReleaseInfo };
+export interface ReleasesState {
+  readonly status: "loading" | "ready" | "fallback";
+  readonly releases: readonly ReleaseEntry[];
+  readonly latestStable: ReleaseEntry | null;
+  readonly latestNightly: ReleaseEntry | null;
+}
 
 interface GithubAsset {
   name: string;
@@ -28,20 +49,16 @@ interface GithubAsset {
   size: number;
 }
 
-/** Maps an electron-builder style artifact name to a platform + human label. */
-export function classifyAsset(name: string): { platform: Platform; label: string } | null {
-  const n = name.toLowerCase();
-  if (n.endsWith(".blockmap") || n.endsWith(".yml") || n.endsWith(".sig")) return null;
-  if (n.endsWith(".exe") || n.endsWith(".msi"))
-    return { platform: "windows", label: "Windows installer" };
-  // The macOS .zip files are electron-updater payloads; people install from the .dmg.
-  if (n.endsWith(".dmg")) {
-    const arch = n.includes("arm64") ? "Apple silicon" : n.includes("x64") ? "Intel" : "Universal";
-    return { platform: "mac", label: `macOS · ${arch}` };
-  }
-  if (n.endsWith(".appimage")) return { platform: "linux", label: "Linux · AppImage" };
-  if (n.endsWith(".deb")) return { platform: "linux", label: "Linux · .deb" };
-  return null;
+interface GithubRelease {
+  id: number;
+  tag_name: string;
+  name: string | null;
+  draft: boolean;
+  prerelease: boolean;
+  html_url: string;
+  published_at: string;
+  body: string | null;
+  assets: GithubAsset[];
 }
 
 const ALLOWED_RELEASE_HOSTS = new Set([
@@ -60,59 +77,294 @@ function isSafeReleaseUrl(raw: unknown): raw is string {
   }
 }
 
-let cached: Promise<ReleaseState> | null = null;
-
-function fetchLatest(): Promise<ReleaseState> {
-  cached ??= fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
-    headers: { Accept: "application/vnd.github+json" },
-  })
-    .then(async (res): Promise<ReleaseState> => {
-      if (!res.ok) return { status: "none" };
-      const json = (await res.json()) as {
-        tag_name: string;
-        html_url: string;
-        published_at: string;
-        assets: GithubAsset[];
-      };
-      if (!isSafeReleaseUrl(json.html_url)) return { status: "none" };
-      const assets: ReleaseAsset[] = [];
-      for (const a of json.assets ?? []) {
-        const kind = classifyAsset(a.name);
-        if (kind && isSafeReleaseUrl(a.browser_download_url)) {
-          assets.push({
-            ...kind,
-            url: a.browser_download_url,
-            sizeMb: Math.round(a.size / 1e5) / 10,
-          });
-        }
-      }
-      if (assets.length === 0) return { status: "none" };
+/** Maps an electron-builder artifact name to a platform, variant, and human label. */
+export function classifyAsset(
+  name: string,
+): { platform: Platform; variant: AssetVariant; label: string; shortLabel: string } | null {
+  const n = name.toLowerCase();
+  if (n.endsWith(".blockmap") || n.endsWith(".yml") || n.endsWith(".sig")) return null;
+  if (n.endsWith(".exe") || n.endsWith(".msi")) {
+    return {
+      platform: "windows",
+      variant: "win-x64",
+      label: "Windows installer (.exe)",
+      shortLabel: "x64",
+    };
+  }
+  if (n.endsWith(".dmg")) {
+    if (n.includes("arm64")) {
       return {
-        status: "ready",
-        release: { tag: json.tag_name, url: json.html_url, publishedAt: json.published_at, assets },
+        platform: "mac",
+        variant: "mac-arm64",
+        label: "macOS · Apple Silicon (.dmg)",
+        shortLabel: "Apple Silicon",
       };
-    })
-    .catch((): ReleaseState => ({ status: "none" }));
-  return cached;
+    }
+    if (n.includes("x64")) {
+      return {
+        platform: "mac",
+        variant: "mac-x64",
+        label: "macOS · Intel (.dmg)",
+        shortLabel: "Intel",
+      };
+    }
+    return {
+      platform: "mac",
+      variant: "mac-arm64",
+      label: "macOS · Universal (.dmg)",
+      shortLabel: "Universal",
+    };
+  }
+  if (n.endsWith(".appimage")) {
+    return {
+      platform: "linux",
+      variant: "linux-appimage",
+      label: "Linux · AppImage",
+      shortLabel: "AppImage",
+    };
+  }
+  if (n.endsWith(".deb")) {
+    return {
+      platform: "linux",
+      variant: "linux-deb",
+      label: "Linux · .deb package",
+      shortLabel: ".deb",
+    };
+  }
+  return null;
 }
 
-export function useLatestRelease(): ReleaseState {
-  const [state, setState] = useState<ReleaseState>({ status: "loading" });
+/** Parses GitHub's generated release notes into structured categories (New, Faster, Fixed, Other). */
+export function parseReleaseBody(body: string): ChangeItem[] {
+  const items: ChangeItem[] = [];
+  const lines = body.split(/\r?\n/);
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith("* ") && !trimmed.startsWith("- ")) continue;
+    let line = trimmed.slice(2).trim();
+    if (!line || line.startsWith("**Full Changelog**")) continue;
+
+    // Extract optional trailing "by @user in https://github.com/.../pull/123"
+    let prNumber: string | null = null;
+    let prUrl: string | null = null;
+    const prMatch = line.match(
+      /\s+by\s+@[\w-]+\s+in\s+(https:\/\/github\.com\/[^\s]+\/pull\/(\d+))$/i,
+    );
+    if (prMatch) {
+      const candidateUrl = prMatch[1];
+      if (candidateUrl && isSafeReleaseUrl(candidateUrl)) {
+        prUrl = candidateUrl;
+        prNumber = prMatch[2] ?? null;
+      }
+      line = line.slice(0, prMatch.index).trim();
+    } else {
+      line = line.replace(/\s+by\s+@[\w-]+$/i, "").trim();
+    }
+
+    // Parse conventional commit prefix: feat(scope): description
+    let category: ChangeCategory = "other";
+    let scope: string | null = null;
+    const conv = line.match(/^([a-z]+)(?:\(([^)]+)\))?!?:\s+(.+)$/i);
+    if (conv) {
+      const type = (conv[1] ?? "").toLowerCase();
+      scope = conv[2]?.trim() || null;
+      line = conv[3]?.trim() ?? line;
+      if (type === "feat") category = "new";
+      else if (type === "perf") category = "faster";
+      else if (type === "fix") category = "fixed";
+      else category = "other";
+    }
+
+    // Capitalize first character cleanly for reading.
+    if (line.length > 1) {
+      line = line.charAt(0).toUpperCase() + line.slice(1);
+    }
+
+    items.push({ category, scope, text: line, prNumber, prUrl });
+  }
+  return items;
+}
+
+const FALLBACK_RELEASES: readonly ReleaseEntry[] = [
+  {
+    id: 0,
+    tag: "v2.0.0-alpha.11",
+    name: "Hayzen v2.0.0-alpha.11",
+    prerelease: false,
+    url: `${RELEASES_URL}/latest`,
+    publishedAt: "2026-12-20T06:53:37Z",
+    body: "",
+    changes: [
+      {
+        category: "new",
+        scope: "companion",
+        text: "Offline-first mobile and iPad study cache, FSRS queue, multi-file pins, and 1-click Tailscale HTTPS pairing",
+        prNumber: null,
+        prUrl: null,
+      },
+      {
+        category: "fixed",
+        scope: "ui",
+        text: "Resolved UX, layout, focus, and WCAG contrast issues across the workspace",
+        prNumber: null,
+        prUrl: null,
+      },
+      {
+        category: "faster",
+        scope: "perf",
+        text: "Full-stack speed, memory, sync, and AI token cost improvements",
+        prNumber: null,
+        prUrl: null,
+      },
+    ],
+    assets: [],
+  },
+];
+
+let releasesPromise: Promise<ReleasesState> | null = null;
+
+function fetchReleases(): Promise<ReleasesState> {
+  releasesPromise ??= fetch(`https://api.github.com/repos/${REPO}/releases?per_page=30`, {
+    headers: { Accept: "application/vnd.github+json" },
+  })
+    .then(async (res): Promise<ReleasesState> => {
+      if (!res.ok) {
+        return {
+          status: "fallback",
+          releases: FALLBACK_RELEASES,
+          latestStable: FALLBACK_RELEASES[0] ?? null,
+          latestNightly: null,
+        };
+      }
+      const raw = (await res.json()) as GithubRelease[];
+      if (!Array.isArray(raw)) {
+        return {
+          status: "fallback",
+          releases: FALLBACK_RELEASES,
+          latestStable: FALLBACK_RELEASES[0] ?? null,
+          latestNightly: null,
+        };
+      }
+
+      const entries: ReleaseEntry[] = [];
+      for (const r of raw) {
+        if (r.draft || !isSafeReleaseUrl(r.html_url)) continue;
+        const assets: ReleaseAsset[] = [];
+        for (const a of r.assets ?? []) {
+          const kind = classifyAsset(a.name);
+          if (kind && isSafeReleaseUrl(a.browser_download_url)) {
+            assets.push({
+              ...kind,
+              filename: a.name,
+              url: a.browser_download_url,
+              sizeMb: Math.round(a.size / 1e5) / 10,
+            });
+          }
+        }
+        const body = r.body ?? "";
+        entries.push({
+          id: r.id,
+          tag: r.tag_name,
+          name: r.name || r.tag_name,
+          prerelease: r.prerelease || /nightly/i.test(r.tag_name),
+          url: r.html_url,
+          publishedAt: r.published_at,
+          body,
+          changes: parseReleaseBody(body),
+          assets,
+        });
+      }
+
+      if (entries.length === 0) {
+        return {
+          status: "fallback",
+          releases: FALLBACK_RELEASES,
+          latestStable: FALLBACK_RELEASES[0] ?? null,
+          latestNightly: null,
+        };
+      }
+
+      const latestStable =
+        entries.find((e) => !e.prerelease && e.assets.length > 0) ??
+        entries.find((e) => !e.prerelease) ??
+        entries[0] ??
+        null;
+      const latestNightly =
+        entries.find((e) => e.prerelease && e.assets.length > 0) ??
+        entries.find((e) => e.prerelease) ??
+        null;
+
+      return {
+        status: "ready",
+        releases: entries,
+        latestStable,
+        latestNightly,
+      };
+    })
+    .catch((): ReleasesState => ({
+      status: "fallback",
+      releases: FALLBACK_RELEASES,
+      latestStable: FALLBACK_RELEASES[0] ?? null,
+      latestNightly: null,
+    }));
+  return releasesPromise;
+}
+
+export function useReleases(): ReleasesState {
+  const [state, setState] = useState<ReleasesState>({
+    status: "loading",
+    releases: [],
+    latestStable: null,
+    latestNightly: null,
+  });
+
   useEffect(() => {
     let alive = true;
-    void fetchLatest().then((s) => alive && setState(s));
+    void fetchReleases().then((next) => {
+      if (alive) setState(next);
+    });
     return () => {
       alive = false;
     };
   }, []);
+
   return state;
+}
+
+let starsPromise: Promise<number | null> | null = null;
+
+function fetchStars(): Promise<number | null> {
+  starsPromise ??= fetch(`https://api.github.com/repos/${REPO}`, {
+    headers: { Accept: "application/vnd.github+json" },
+  })
+    .then(async (res): Promise<number | null> => {
+      if (!res.ok) return null;
+      const json = (await res.json()) as { stargazers_count?: unknown };
+      return typeof json.stargazers_count === "number" ? json.stargazers_count : null;
+    })
+    .catch(() => null);
+  return starsPromise;
+}
+
+export function useRepoStars(): number | null {
+  const [stars, setStars] = useState<number | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void fetchStars().then((count) => {
+      if (alive) setStars(count);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return stars;
 }
 
 export function detectPlatform(): Platform {
   if (typeof navigator === "undefined") return "windows";
   const ua = `${navigator.userAgent} ${(navigator as { userAgentData?: { platform?: string } }).userAgentData?.platform ?? ""}`;
-  if (/mac|iphone|ipad/i.test(ua)) return "mac";
-  if (/linux|x11|cros/i.test(ua) && !/android/i.test(ua)) return "linux";
+  if (/mac/i.test(ua)) return "mac";
+  if (/linux/i.test(ua) && !/android/i.test(ua)) return "linux";
   return "windows";
 }
 
@@ -121,3 +373,15 @@ export const PLATFORM_NAME: Record<Platform, string> = {
   mac: "macOS",
   linux: "Linux",
 };
+
+export function formatReleaseDate(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    }).format(new Date(iso));
+  } catch {
+    return iso.slice(0, 10);
+  }
+}

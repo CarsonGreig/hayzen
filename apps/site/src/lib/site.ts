@@ -8,19 +8,135 @@ export const SECURITY_URL = `${REPO_URL}/blob/main/SECURITY.md`;
 export const USER_GUIDE_URL = `${REPO_URL}/blob/main/docs/user/README.md`;
 export const THEMES_GUIDE_URL = `${REPO_URL}/blob/main/docs/user/themes.md`;
 export const LICENSE_URL = `${REPO_URL}/blob/main/LICENSE`;
+export const ANALYTICS_PRIVACY_URL = "https://analytics.hayzen.ca/privacy";
+
+export const FROM_SOURCE_CMD = `git clone ${REPO_URL}.git
+cd hayzen
+pnpm install
+pnpm build
+pnpm --filter @hayzen/desktop start`;
 
 /** Universities with a built-in manifest in packages/core/src/universities.ts. */
 export const UNIVERSITIES = [
   {
     id: "carleton",
     name: "Carleton University",
-    systems: ["Brightspace", "Carleton Central", "myAudit"],
-    note: "One MyCarletonOne sign-in covers all three.",
+    location: "Ottawa, Canada",
+    sso: "MyCarletonOne",
+    systems: ["Brightspace", "Carleton Central (Banner)", "myAudit (uAchieve)"],
+    pulls: [
+      "Courses, assignments, quizzes, live gradebook, announcements, and course files",
+      "Weekly class timetable with buildings, rooms, instructors, and CRNs",
+      "Official exam schedule with seat rows, transcript, CGPA, standing, and holds",
+      "Degree audit progress and remaining requirement blocks",
+    ],
+    note: "One MyCarletonOne sign-in covers all three portals automatically.",
   },
   {
     id: "uottawa",
     name: "University of Ottawa",
+    location: "Ottawa, Canada",
+    sso: "uOttawa Microsoft SSO",
     systems: ["Brightspace", "uoCampus", "Academic Requirements"],
-    note: "One uOttawa Microsoft sign-in covers all three.",
+    pulls: [
+      "Courses, assignments, quizzes, gradebook, announcements, and course files",
+      "Class schedule, exam timetable, grades, and transcript records",
+      "Academic requirements and program progress",
+    ],
+    note: "One uOttawa Microsoft sign-in covers Brightspace and uoCampus.",
+  },
+] as const;
+
+export const MCP_TOOL_GROUPS = [
+  {
+    group: "Semester & Today",
+    tools: [
+      { name: "list_terms", desc: "List synced academic terms and active term status." },
+      {
+        name: "get_today",
+        desc: "Ranked agenda of upcoming classes, exams, deadlines, and recent announcements.",
+      },
+      {
+        name: "search_semester",
+        desc: "Full-text search across courses, assessments, files, and announcements.",
+      },
+      {
+        name: "get_source",
+        desc: "Read archived syllabus excerpts, notes, or synced documents by citation ID.",
+      },
+    ],
+  },
+  {
+    group: "Courses & Deterministic Grades",
+    tools: [
+      {
+        name: "get_course",
+        desc: "Full course snapshot: grading scheme, scores, weights, and linked files.",
+      },
+      {
+        name: "get_assessment",
+        desc: "Inspect one assignment, quiz, or exam with submission and availability windows.",
+      },
+      {
+        name: "consolidate_course",
+        desc: "Merge lecture, lab, and tutorial shells into one unified course picture.",
+      },
+      {
+        name: "simulate_grade",
+        desc: "Exact final-exam target and drop-lowest / hurdle math in tested code.",
+      },
+    ],
+  },
+  {
+    group: "Schedule, Exams & Study Slots",
+    tools: [
+      {
+        name: "get_class_schedule",
+        desc: "Weekly timetable with rooms, buildings, instructors, and DST-safe times.",
+      },
+      {
+        name: "get_exam_schedule",
+        desc: "Official final exam dates, times, rooms, and seat rows.",
+      },
+      {
+        name: "find_study_slots",
+        desc: "Deterministic free-block finder around classes, exams, and deadlines.",
+      },
+    ],
+  },
+  {
+    group: "Transcript, CGPA & Degree Audit",
+    tools: [
+      {
+        name: "get_transcript_and_cgpa",
+        desc: "Official final grades, credits earned, academic standing, and CGPA.",
+      },
+      {
+        name: "simulate_cgpa",
+        desc: "What-if CGPA projection on your university's exact grading scale.",
+      },
+      {
+        name: "get_degree_audit",
+        desc: "Parsed degree audit blocks, completed credits, and open requirements.",
+      },
+      {
+        name: "prereq_chain_check",
+        desc: "Check prerequisite chains against earned transcript credits.",
+      },
+      { name: "elective_gap_analyze", desc: "Identify remaining elective and breadth gaps." },
+    ],
+  },
+  {
+    group: "Inbox Proposals & Discovery",
+    tools: [
+      {
+        name: "propose_change",
+        desc: "Queue a suggested deadline, weight, or task edit to the Inbox for student OK.",
+      },
+      {
+        name: "tool_search / tool_call",
+        desc: "Discover and invoke tools dynamically with minimal context overhead.",
+      },
+    ],
   },
 ] as const;

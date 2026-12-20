@@ -1,74 +1,97 @@
 import { useEffect, useState } from "react";
-import { Github, Menu, X } from "lucide-react";
+import { Github, Menu, Star, X } from "lucide-react";
+import { useRepoStars } from "@/lib/release";
+import { Link, useRoute, type RoutePath } from "@/lib/router";
 import { REPO_URL } from "@/lib/site";
 import { cn } from "@/lib/utils";
 import { Logo } from "../mark";
 
-const LINKS = [
-  { href: "#modes", label: "The app" },
-  { href: "#ipad", label: "iPad" },
-  { href: "#features", label: "Features" },
-  { href: "#universities", label: "Universities" },
-  { href: "#themes", label: "Themes" },
-  { href: "#faq", label: "FAQ" },
+const LINKS: readonly { to: RoutePath; label: string }[] = [
+  { to: "/mcp", label: "MCP & AI" },
+  { to: "/universities", label: "Universities" },
+  { to: "/themes", label: "Themes" },
+  { to: "/changelog", label: "Changelog" },
+  { to: "/downloads", label: "Downloads" },
 ];
 
 export function Nav() {
+  const route = useRoute();
+  const stars = useRepoStars();
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 12);
+    const onScroll = () => setScrolled(window.scrollY > 10);
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
+  useEffect(() => {
+    setOpen(false);
+  }, [route]);
+
   return (
-    <header className="fixed inset-x-0 top-0 z-50 px-4 pt-3 sm:pt-4">
-      <nav
-        aria-label="Main"
-        className={cn(
-          "mx-auto flex h-14 max-w-6xl items-center justify-between rounded-2xl border-[1.5px] px-3 pl-4 transition-all duration-300",
-          scrolled || open
-            ? "border-border bg-black/85 backdrop-blur-xl"
-            : "border-transparent bg-transparent",
-        )}
-      >
-        <a href="#top" aria-label="Hayzen home">
+    <header
+      className={cn(
+        "sticky top-0 z-50 border-b transition-colors duration-200",
+        scrolled || open
+          ? "border-border bg-black/90 backdrop-blur-xl"
+          : "border-transparent bg-black/40 backdrop-blur-md",
+      )}
+    >
+      <nav aria-label="Main" className="wrap flex h-16 items-center justify-between gap-4">
+        <Link to="/" aria-label="Hayzen home" className="shrink-0">
           <Logo />
-        </a>
+        </Link>
+
         <ul className="hidden items-center gap-1 md:flex">
-          {LINKS.map((l) => (
-            <li key={l.href}>
-              <a
-                href={l.href}
-                className="rounded-lg px-3.5 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
-              >
-                {l.label}
-              </a>
-            </li>
-          ))}
+          {LINKS.map((l) => {
+            const active = route === l.to;
+            return (
+              <li key={l.to}>
+                <Link
+                  to={l.to}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "inline-flex items-center rounded-lg px-3.5 py-2 text-[14.5px] font-medium transition-colors",
+                    active
+                      ? "bg-surface-2 text-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {l.label}
+                </Link>
+              </li>
+            );
+          })}
         </ul>
+
         <div className="flex items-center gap-2">
           <a
             href={REPO_URL}
             target="_blank"
             rel="noreferrer"
-            className="hidden h-9 items-center gap-2 rounded-lg px-3 text-sm text-muted-foreground transition-colors hover:text-foreground sm:inline-flex"
+            className="hidden h-9 items-center gap-2 rounded-lg border-[1.5px] border-border bg-surface px-3 text-[13.5px] font-medium text-foreground/85 transition-colors hover:border-border-strong hover:text-foreground sm:inline-flex"
           >
             <Github className="size-4" aria-hidden />
-            GitHub
+            <span>GitHub</span>
+            {stars !== null && (
+              <span className="inline-flex items-center gap-1 border-l border-border pl-2 font-mono text-[11.5px] text-muted-foreground tabular">
+                <Star className="size-3" aria-hidden />
+                {stars}
+              </span>
+            )}
           </a>
-          <a
-            href="#download"
-            className="inline-flex h-9 items-center rounded-lg bg-foreground px-4 text-sm font-semibold text-background transition-colors hover:bg-white"
+          <Link
+            to="/downloads"
+            className="inline-flex h-9 items-center rounded-lg bg-foreground px-4 text-[14px] font-semibold text-background transition-colors hover:bg-white"
           >
             Download
-          </a>
+          </Link>
           <button
             type="button"
-            className="inline-flex size-9 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground md:hidden"
+            className="inline-flex size-9 items-center justify-center rounded-lg border border-border text-muted-foreground hover:text-foreground md:hidden"
             aria-expanded={open}
             aria-label={open ? "Close menu" : "Open menu"}
             onClick={() => setOpen((v) => !v)}
@@ -77,26 +100,35 @@ export function Nav() {
           </button>
         </div>
       </nav>
+
       {open && (
-        <div className="mx-auto mt-2 max-w-6xl rounded-2xl border-[1.5px] border-border bg-black/95 p-3 backdrop-blur-xl md:hidden">
-          {LINKS.map((l) => (
+        <div className="border-t border-border bg-black px-4 pb-4 pt-2 md:hidden">
+          <div className="space-y-1">
+            {LINKS.map((l) => (
+              <Link
+                key={l.to}
+                to={l.to}
+                onClick={() => setOpen(false)}
+                className={cn(
+                  "block rounded-xl px-4 py-3 text-[15px] font-medium",
+                  route === l.to
+                    ? "bg-surface-2 text-foreground"
+                    : "text-foreground/80 hover:bg-surface",
+                )}
+              >
+                {l.label}
+              </Link>
+            ))}
             <a
-              key={l.href}
-              href={l.href}
-              onClick={() => setOpen(false)}
-              className="block rounded-xl px-4 py-3 text-[15px] text-foreground/90 hover:bg-white/5"
+              href={REPO_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-2 rounded-xl px-4 py-3 text-[15px] text-foreground/80 hover:bg-surface"
             >
-              {l.label}
+              <Github className="size-4" aria-hidden />
+              GitHub {stars !== null ? `(${stars})` : ""}
             </a>
-          ))}
-          <a
-            href={REPO_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-2 rounded-xl px-4 py-3 text-[15px] text-foreground/90 hover:bg-white/5"
-          >
-            <Github className="size-4" aria-hidden /> GitHub
-          </a>
+          </div>
         </div>
       )}
     </header>

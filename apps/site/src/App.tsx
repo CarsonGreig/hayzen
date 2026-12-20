@@ -1,18 +1,41 @@
+import { Architecture } from "@/components/sections/architecture";
 import { Computes } from "@/components/sections/computes";
 import { Download } from "@/components/sections/download";
 import { Faq } from "@/components/sections/faq";
-import { Features } from "@/components/sections/features";
-import { Feedback } from "@/components/sections/feedback";
 import { Footer } from "@/components/sections/footer";
 import { Hero } from "@/components/sections/hero";
-import { HowItWorks } from "@/components/sections/how-it-works";
 import { Ipad } from "@/components/sections/ipad";
+import { McpSpotlight } from "@/components/sections/mcp-spotlight";
 import { Modes } from "@/components/sections/modes";
 import { Nav } from "@/components/sections/nav";
-import { Themes } from "@/components/sections/themes";
 import { Universities } from "@/components/sections/universities";
+import { useRoute } from "@/lib/router";
+import { ChangelogPage } from "@/pages/changelog";
+import { DownloadsPage } from "@/pages/downloads";
+import { McpPage } from "@/pages/mcp";
+import { PressPage } from "@/pages/press";
+import { ThemesPage } from "@/pages/themes";
+import { UniversitiesPage } from "@/pages/universities";
+
+function HomePage() {
+  return (
+    <>
+      <Hero />
+      <Modes />
+      <Ipad />
+      <Computes />
+      <McpSpotlight />
+      <Architecture />
+      <Universities />
+      <Download />
+      <Faq />
+    </>
+  );
+}
 
 export function App() {
+  const route = useRoute();
+
   return (
     <>
       <a
@@ -23,17 +46,13 @@ export function App() {
       </a>
       <Nav />
       <main id="main">
-        <Hero />
-        <Modes />
-        <Ipad />
-        <HowItWorks />
-        <Features />
-        <Computes />
-        <Universities />
-        <Themes />
-        <Download />
-        <Feedback />
-        <Faq />
+        {route === "/" && <HomePage />}
+        {route === "/downloads" && <DownloadsPage />}
+        {route === "/changelog" && <ChangelogPage />}
+        {route === "/mcp" && <McpPage />}
+        {route === "/universities" && <UniversitiesPage />}
+        {route === "/themes" && <ThemesPage />}
+        {route === "/press" && <PressPage />}
       </main>
       <Footer />
     </>

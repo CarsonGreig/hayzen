@@ -15,9 +15,11 @@ export function HayzenMark({ className }: { className?: string }) {
 
 export function Logo({ className }: { className?: string }) {
   return (
-    <span className={cn("inline-flex items-center gap-2", className)}>
+    <span className={cn("inline-flex items-center gap-2.5", className)}>
       <HayzenMark className="h-[22px] w-auto" />
-      <span className="font-display text-[22px] font-bold leading-none">Hayzen</span>
+      <span className="font-display text-[22px] font-bold leading-none tracking-[-0.028em]">
+        Hayzen
+      </span>
     </span>
   );
 }
