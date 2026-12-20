@@ -1,3 +1,10 @@
+import {
+  detectTailscale,
+  disableTailscale,
+  loadSavedCompanionTls,
+  provisionTailscaleCert,
+  renewTailscaleCert,
+} from "../sync/tailscale-tls.js";
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -224,7 +231,10 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
   const pairing = deps.pairing ?? createPairingService({ dataDir: deps.dataDir });
   const listenHost = deps.host ?? "127.0.0.1";
   const lanMarker = deps.dataDir ? join(deps.dataDir, LAN_MARKER_FILE) : null;
-  let tlsRequired = deps.companionTls !== undefined;
+  let tlsConfig =
+    deps.companionTls ?? (deps.dataDir ? loadSavedCompanionTls(deps.dataDir) : undefined);
+  const externalTls = !!tlsConfig && !tlsConfig.managed;
+  let tlsRequired = tlsConfig !== undefined;
   if (!tlsRequired && lanMarker) {
     try {
       // Existing compatibility opt-ins use an empty file. Unknown content fails closed.
@@ -257,6 +267,7 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
 
   let boundPort = 0;
   let lanServer: Server | HttpsServer | null = null;
+  let renewalTimer: NodeJS.Timeout | undefined;
   let tlsTarget: Omit<LanTarget, "url"> | null = null;
   let lanTransportError: string | null = null;
   let lanBoundPort = 0;
@@ -389,13 +400,15 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
       srv.listen(port, host);
     });
 
-  const startLanListener = async (): Promise<void> => {
+  const startLanListener = async (renew = true): Promise<void> => {
     if (lanServer || !LOOPBACK_HOSTS.has(listenHost)) return;
     const preferred = deps.lanPort ?? DEFAULT_LAN_PORT;
     if (tlsRequired) {
       try {
-        if (!deps.companionTls) throw new Error(COMPANION_TLS_SETUP_ERROR);
-        const tls = loadCompanionTls(deps.companionTls);
+        if (!tlsConfig) throw new Error(COMPANION_TLS_SETUP_ERROR);
+        if (renew && tlsConfig.managed && deps.dataDir)
+          tlsConfig = await renewTailscaleCert(deps.dataDir, tlsConfig);
+        const tls = loadCompanionTls(tlsConfig);
         const srv = createHttpsServer(tls.options, (req, res) => {
           if (!matchesSecureAuthority(req)) {
             res.writeHead(421).end();
@@ -418,6 +431,23 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
         tlsTarget = { address: tls.hostname, label: "Secure Wi-Fi", kind: "other" };
         lanServer = srv;
         lanTransportError = null;
+        const dir = deps.dataDir;
+        if (tlsConfig.managed && dir) {
+          renewalTimer = setInterval(() => {
+            void transition(async () => {
+              if (lanServer !== srv || !tlsConfig?.managed) return;
+              const fresh = await renewTailscaleCert(dir, tlsConfig);
+              try {
+                const { options } = loadCompanionTls(fresh);
+                if (fresh !== tlsConfig) srv.setSecureContext(options);
+                tlsConfig = fresh;
+              } catch {
+                lanTransportError = COMPANION_TLS_SETUP_ERROR;
+                await stopLanListener();
+              }
+            });
+          }, 86400000).unref();
+        }
       } catch (err) {
         lanTransportError =
           err instanceof Error && err.message === TLS_PAIRING_LISTEN_ERROR
@@ -450,6 +480,8 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
       }
       deviceSockets.clear();
     }
+    clearInterval(renewalTimer);
+    renewalTimer = undefined;
     const srv = lanServer;
     lanServer = null;
     lanBoundPort = 0;
@@ -486,8 +518,13 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
     if (!tlsRequired) saveLanMarker("");
   };
 
-  const setLanEnabled = (enabled: boolean): Promise<void> => {
-    const next = lanTransition.then(async () => {
+  const transition = (change: () => Promise<void>) => {
+    const next = lanTransition.then(change);
+    lanTransition = next.catch(() => undefined);
+    return next;
+  };
+  const setLanEnabled = (enabled: boolean): Promise<void> =>
+    transition(async () => {
       if (enabled) {
         await enableLan();
       } else {
@@ -499,13 +536,10 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
         }
         await stopLanListener(true);
         if (lanMarker) rmSync(lanMarker, { force: true });
-        tlsRequired = deps.companionTls !== undefined;
+        tlsRequired = tlsConfig !== undefined;
         lanTransportError = null;
       }
     });
-    lanTransition = next.catch(() => undefined);
-    return next;
-  };
 
   const lanStatusPayload = () => {
     const targets = rankedLanTargets();
@@ -518,6 +552,42 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
       lanTargets: targets,
     };
   };
+
+  const tailscaleStatus = async () => ({
+    ...(await detectTailscale()),
+    saved: !!tlsConfig?.managed,
+    active: !!tlsConfig?.managed && !!tlsTarget,
+    externalTls,
+  });
+  const switchTailscale = (enable: boolean) =>
+    transition(async () => {
+      const dir = deps.dataDir;
+      if (!dir || externalTls || !LOOPBACK_HOSTS.has(listenHost))
+        throw new HayzenRpcError("Conflict", "This computer manages HTTPS separately.");
+      await stopLanListener();
+      if (!enable) {
+        try {
+          if (lanMarker) rmSync(lanMarker, { force: true });
+          disableTailscale(dir);
+        } catch {
+          throw new HayzenRpcError("Unavailable", "Could not clear the saved HTTPS settings.");
+        }
+        tlsConfig = undefined;
+        tlsRequired = false;
+        lanTransportError = null;
+        return;
+      }
+      tlsRequired = true;
+      try {
+        saveLanMarker(TLS_PAIRING_MARKER);
+        tlsConfig = await provisionTailscaleCert(dir);
+      } catch {
+        lanTransportError =
+          "Could not set up HTTPS. Sign in to Tailscale and enable HTTPS certificates in its DNS settings.";
+        throw new HayzenRpcError("Unavailable", lanTransportError);
+      }
+      await startLanListener(false);
+    });
 
   /** Pairing and device management routes. Returns false when the path isn't ours. */
   const handlePairingRoutes = (
@@ -532,9 +602,13 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
       ![
         "/pair/grant",
         "/pair/redeem",
+        "/pair/session",
         "/pair/install",
         "/pair/status",
         "/pair/lan",
+        "/pair/tailscale",
+        "/pair/tailscale/enable",
+        "/pair/tailscale/disable",
         "/devices",
       ].includes(path) &&
       !isDeviceItem
@@ -548,6 +622,7 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
       (path === "/pair/grant" ||
         path === "/pair/status" ||
         path === "/pair/lan" ||
+        path.startsWith("/pair/tailscale") ||
         path === "/devices" ||
         isDeviceItem)
     ) {
@@ -581,6 +656,18 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
 
     const run = async (): Promise<unknown> => {
       switch (route) {
+        case "GET /pair/session":
+          if (principal?.kind !== "device")
+            throw new HayzenRpcError("Unauthorized", "Device not paired.");
+          return { paired: true };
+        case "GET /pair/tailscale":
+          requireDesktop();
+          return tailscaleStatus();
+        case "POST /pair/tailscale/enable":
+        case "POST /pair/tailscale/disable":
+          requireDesktop();
+          await switchTailscale(path.endsWith("/enable"));
+          return { ...lanStatusPayload(), tailscale: await tailscaleStatus() };
         case "GET /pair/status":
           requireDesktop();
           return lanStatusPayload();
@@ -1636,8 +1723,12 @@ async function dispatchUnary(
     case "lectureAudio.delete":
       return store.deleteLectureAudio(input.materialId as never, input.id as string);
 
-    case "notebooks.create":
+    case "notebooks.create": {
+      const offline = input.offline as { binding: string; id: string } | undefined;
+      if (offline && offline.binding !== (await offlineBinding()))
+        throw new HayzenRpcError("Conflict", "Workspace changed.");
       return createNotebook(store, input as never);
+    }
     case "notebooks.update":
       return updateNotebook(store, input as never);
     case "notebooks.offlineBinding":
@@ -1676,8 +1767,12 @@ async function dispatchUnary(
       return store.listFlashcards(input as never);
     case "flashcards.create":
       return store.createFlashcards((input.cards as never) ?? []);
-    case "flashcards.review":
-      return store.reviewFlashcard(input.id as never, input.rating as never);
+    case "flashcards.review": {
+      const offline = input.offline as { binding: string; reviewedAt: string } | undefined;
+      if (offline && offline.binding !== (await offlineBinding()))
+        throw new HayzenRpcError("Conflict", "Workspace changed.");
+      return store.reviewFlashcard(input.id as never, input.rating as never, offline?.reviewedAt);
+    }
     case "flashcards.delete":
       return { deleted: await store.deleteFlashcard(input.id as never) };
 

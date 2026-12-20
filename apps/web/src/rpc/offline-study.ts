@@ -490,11 +490,14 @@ export class OfflineStudyData {
 
       case "notebooks.create": {
         const input = p as RpcParsedInput<"notebooks.create">;
+        const offlineId = input.offline?.id;
+        if (offlineId && this.materials.has(offlineId))
+          return done(this.requireMaterial(offlineId));
         const folder = input.folderId ? this.folders.get(input.folderId) : undefined;
         const courseId = input.courseId ?? folder?.courseId;
         const now = new Date().toISOString();
         const notebook: CourseMaterial = {
-          id: this.nextId("nb") as MaterialId,
+          id: offlineId ?? (this.nextId("nb") as MaterialId),
           ...(courseId ? { courseId } : {}),
           ...(folder ? { folderId: folder.id } : {}),
           sourceKind: "notebook",
@@ -506,7 +509,12 @@ export class OfflineStudyData {
           pageCount: 1,
           downloadState: "cached",
           notebook: {
-            pages: [{ id: this.nextId("pg") as NotebookPageId, paper: input.paper ?? "lined" }],
+            pages: [
+              {
+                id: (offlineId ? String(offlineId) : this.nextId("pg")) as NotebookPageId,
+                paper: input.paper ?? "lined",
+              },
+            ],
           },
           createdAt: now,
           updatedAt: now,
@@ -741,7 +749,18 @@ export class OfflineStudyData {
       case "flashcards.review": {
         const card = this.cards.get(String(p.id));
         if (!card) throw new HayzenRpcError("NotFound", "Flashcard not found.");
-        const res = scheduleFlashcardReview(card, p.rating as FsrsRating);
+        const { offline } = p as RpcParsedInput<"flashcards.review">;
+        if (
+          offline &&
+          card.lastReviewedAt &&
+          Date.parse(card.lastReviewedAt) >= Date.parse(offline.reviewedAt)
+        )
+          return done(card);
+        const res = scheduleFlashcardReview(
+          card,
+          p.rating as FsrsRating,
+          offline ? new Date(offline.reviewedAt) : undefined,
+        );
         const next: Flashcard = {
           ...card,
           state: res.state,

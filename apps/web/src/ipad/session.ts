@@ -7,6 +7,7 @@
  * launch and gets its own token; the Safari copy's token stops working at that moment.
  */
 
+import { forgetOfflineNotebook } from "./offline-notebook-vault";
 const TOKEN_KEY = "hayzen.ipad.deviceToken";
 const SKIP_INSTALL_KEY = "hayzen.ipad.skipInstall";
 const INSTALL_TICKET_KEY = "hayzen.ipad.installTicket";
@@ -102,6 +103,9 @@ export async function redeem(
       ? { code: input.code.trim(), ...deviceInfo() }
       : { installTicket: input.installTicket };
   const res = await postJson<{ deviceToken: string }>("/pair/redeem", body);
+  clearToken();
+  localStorage.removeItem("hayzen.ipad.pendingInk");
+  await forgetOfflineNotebook();
   write(TOKEN_KEY, res.deviceToken);
   write(INSTALL_TICKET_KEY, null);
 }
@@ -147,7 +151,7 @@ export async function prepareInstall(token: string, signal: AbortSignal): Promis
       );
     }
     if (signal.aborted) return false;
-    const start = `/ipad/?install=${encodeURIComponent(ticket)}`;
+    const start = `/ipad/#install=${encodeURIComponent(ticket)}`;
     history.replaceState(null, "", start);
     const link = document.getElementById("hz-manifest");
     if (link instanceof HTMLLinkElement)

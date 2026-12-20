@@ -1,3 +1,5 @@
+import { CompanionFlashcards, useDeck } from "./CompanionFlashcards";
+import { useCompanion, OfflineBanner } from "./useCompanion";
 import type { SemesterView } from "@hayzen/contracts";
 import {
   addCalendarDays,
@@ -8,24 +10,33 @@ import {
   type DayEntry,
   buildDayTimeline,
 } from "@hayzen/core";
-import { BookOpen, CalendarDays, LogOut, RefreshCw, Sparkles, type LucideIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  BookOpen,
+  Layers,
+  CalendarDays,
+  LogOut,
+  RefreshCw,
+  Sparkles,
+  type LucideIcon,
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { HayzenMark } from "~/components/HayzenMark";
 import { COURSE_COLOR, cx, dueLabel, formatDay } from "~/lib/format";
 import { findNextClass } from "~/lib/schedule";
 import { todayLead } from "~/lib/todayLead";
-import { errorMessage, type LiveRpcClient, type TransportStatus } from "~/rpc/client";
+import { type LiveRpcClient, type TransportStatus } from "~/rpc/client";
 import { AskPanel } from "./AskPanel";
 import { ChangeRow } from "./TodayList";
 import { clockOf, useClock } from "./classMode";
 import { Mascot } from "~/components/Mascot";
 
-type Tab = "today" | "courses" | "ask";
+type Tab = "today" | "courses" | "cards" | "ask";
 
 const TABS: ReadonlyArray<{ readonly id: Tab; readonly label: string; readonly icon: LucideIcon }> =
   [
     { id: "today", label: "Today", icon: CalendarDays },
     { id: "courses", label: "Courses", icon: BookOpen },
+    { id: "cards", label: "Cards", icon: Layers },
     { id: "ask", label: "Ask", icon: Sparkles },
   ];
 
@@ -59,30 +70,15 @@ export function PhoneApp({
 }) {
   const [tab, setTab] = useState<Tab>("today");
   const [askMounted, setAskMounted] = useState(false);
-  const [semester, setSemester] = useState<SemesterView | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const status = useStatus(transport);
+  const { scope, canSync, semester, cachedAt, error, load } = useCompanion(
+    transport,
+    status.kind === "open",
+  );
+  const review = useDeck(transport, scope, canSync);
+
   const [confirmForget, setConfirmForget] = useState(false);
   const [forgetting, setForgetting] = useState(false);
-  const status = useStatus(transport);
-
-  const load = useCallback(async () => {
-    try {
-      const next = await transport.call("semester.get");
-      setSemester(next);
-      setError(null);
-    } catch (err) {
-      setError(errorMessage(err));
-    }
-  }, [transport]);
-
-  useEffect(() => {
-    if (status.kind === "open") void load();
-  }, [status.kind, load]);
-
-  useEffect(
-    () => transport.subscribe("semester.subscribe", {}, () => void load()),
-    [transport, load],
-  );
 
   const selectTab = (next: Tab) => {
     if (next === "ask") setAskMounted(true);
@@ -99,23 +95,11 @@ export function PhoneApp({
     }
   };
 
-  const offlineBanner =
-    status.kind === "reconnecting" ? (
-      <div className="flex flex-none items-center justify-between gap-2 border-b border-border bg-muted/60 px-4 py-2 text-xs text-muted-foreground">
-        <span>Reconnecting to your computer…</span>
-        <button
-          type="button"
-          onClick={() => transport.retryNow()}
-          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border bg-background px-2 py-1 font-medium text-foreground"
-        >
-          <RefreshCw className="size-3" /> Retry
-        </button>
-      </div>
-    ) : null;
-
   return (
     <div className="hz-safe-top flex h-full flex-col bg-background text-foreground">
-      {offlineBanner}
+      {status.kind !== "open" && (
+        <OfflineBanner cachedAt={cachedAt} retry={() => transport.retryNow()} />
+      )}
       {askMounted && (
         <div className={cx("relative min-h-0 flex-1", tab !== "ask" && "hidden")}>
           <AskPanel
@@ -127,24 +111,27 @@ export function PhoneApp({
           />
         </div>
       )}
-      {tab !== "ask" && (
+      {tab === "cards" && <CompanionFlashcards review={review} />}
+      {tab !== "cards" && tab !== "ask" && (
         <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-8">
           {!semester ? (
-            <div className="pt-16 text-center text-sm text-muted-foreground">
-              <p>{error ?? "Loading…"}</p>
-              {error && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    transport.retryNow();
-                    void load();
-                  }}
-                  className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground"
-                >
-                  <RefreshCw className="size-3.5" /> Try again
-                </button>
-              )}
-            </div>
+            status.kind === "open" && (
+              <div className="pt-16 text-center text-sm text-muted-foreground">
+                <p>{error ?? "Loading…"}</p>
+                {error && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      transport.retryNow();
+                      void load();
+                    }}
+                    className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground"
+                  >
+                    <RefreshCw className="size-3.5" /> Try again
+                  </button>
+                )}
+              </div>
+            )
           ) : tab === "today" ? (
             <TodayTab
               semester={semester}
@@ -374,7 +361,7 @@ function EntryBody({ entry: e, isToday }: { readonly entry: DayEntry; readonly i
   );
 }
 
-function CoursesTab({ semester }: { readonly semester: SemesterView }) {
+export function CoursesTab({ semester }: { readonly semester: SemesterView }) {
   const now = useClock();
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const rows = useMemo(

@@ -2056,10 +2056,10 @@ export class SqliteEngine {
     return matOps.getMaterialBySha256Db(this.activeDb, sha256, courseId);
   }
   offlineWorkspaceGeneration(): string {
-    const existing = this.getMeta(this.configDb, "offline_workspace_generation");
+    const existing = this.getMeta(this.activeDb, "offline_workspace_generation");
     if (existing) return existing;
     const value = randomUUID();
-    this.setMeta(this.configDb, "offline_workspace_generation", value);
+    this.setMeta(this.activeDb, "offline_workspace_generation", value);
     return value;
   }
   offlineNotebookSnapshot(id: Parameters<typeof offlineNotebookSnapshot>[1]) {
@@ -2179,8 +2179,15 @@ export class SqliteEngine {
   reviewFlashcard(
     id: Parameters<typeof matOps.reviewFlashcardDb>[2],
     rating: Parameters<typeof matOps.reviewFlashcardDb>[3],
+    reviewedAt?: string,
   ) {
-    return matOps.reviewFlashcardDb(this.activeDb, () => this.bumpRevision(), id, rating);
+    return matOps.reviewFlashcardDb(
+      this.activeDb,
+      () => this.bumpRevision(),
+      id,
+      rating,
+      reviewedAt,
+    );
   }
   deleteFlashcard(id: Parameters<typeof matOps.deleteFlashcardDb>[3]) {
     return matOps.deleteFlashcardDb(

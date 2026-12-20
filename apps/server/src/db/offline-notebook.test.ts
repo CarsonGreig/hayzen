@@ -202,3 +202,65 @@ it("does not pin PDFs, and declines snapshots beyond the bounded ink budget", as
     await server.close();
   }
 });
+
+it("materializes a device-bound offline creation once even if the response was lost", async () => {
+  const server = await startTestServer();
+  const tablet = await connectRpc(server.rpc.wsUrl, pair(server, "Tablet"));
+  try {
+    const res = await tablet.call("notebooks.offlineBinding", {});
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const { binding } = res.result as { binding: string };
+    const id = "nb_off_" + "7".repeat(32);
+    const input = { title: "New", paper: "grid", offline: { binding, id } };
+    const created = await tablet.call("notebooks.create", input);
+    expect(created).toMatchObject({
+      ok: true,
+      result: { id, notebook: { pages: [{ id, paper: "grid" }] } },
+    });
+    const retry = await tablet.call("notebooks.create", input);
+    expect(retry.ok).toBe(true);
+    if (retry.ok && created.ok) expect(retry.result).toEqual(created.result);
+    await expect(
+      tablet.call("notebooks.create", { ...input, offline: { id, binding: "0".repeat(64) } }),
+    ).resolves.toMatchObject({ ok: false, error: { code: "Conflict" } });
+  } finally {
+    tablet.close();
+    await server.close();
+  }
+});
+
+it("isolates demo generations from real data and rejects replay after switching origins", async () => {
+  const server = await startTestServer();
+  const tablet = await connectRpc(server.rpc.wsUrl, pair(server, "Origin test"));
+  try {
+    const { store } = server;
+    await store.loadDemo();
+    const demo = await store.offlineWorkspaceGeneration();
+    const before = await tablet.call("notebooks.offlineBinding", {});
+    expect(before.ok).toBe(true);
+    if (!before.ok) return;
+    const { binding } = before.result as { binding: string };
+    await store.clearDemo();
+    const real = await store.offlineWorkspaceGeneration();
+    expect(real).not.toBe(demo);
+    expect(await tablet.call("notebooks.offlineBinding", {})).toMatchObject({
+      ok: true,
+      result: { binding: expect.not.stringMatching(binding) },
+    });
+    await expect(
+      tablet.call("notebooks.create", {
+        title: "Demo draft",
+        paper: "lined",
+        offline: { id: "nb_off_" + "1".repeat(32), binding },
+      }),
+    ).resolves.toMatchObject({ ok: false, error: { code: "Conflict" } });
+    await store.loadDemo();
+    expect(await store.offlineWorkspaceGeneration()).not.toBe(real);
+    await store.clearDemo();
+    expect(await store.offlineWorkspaceGeneration()).toBe(real);
+  } finally {
+    tablet.close();
+    await server.close();
+  }
+});
