@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from "react";
-import { ArrowUpRight, CheckCircle2, Plus } from "lucide-react";
+import { useRef, useState, type FormEvent } from "react";
+import { ArrowUpRight, CheckCircle2, Loader2, Send } from "lucide-react";
 import { Select, type SelectOption } from "@/components/select";
+import { submitFeedback } from "@/lib/feedback";
 import { ISSUES_URL, UNIVERSITIES, UNIVERSITIES_GUIDE_URL } from "@/lib/site";
 
 const LMS_OPTIONS: readonly SelectOption[] = [
@@ -48,27 +49,56 @@ export function UniversitiesPage() {
   const [school, setSchool] = useState("");
   const [lms, setLms] = useState("Brightspace");
   const [sis, setSis] = useState("Banner");
+  const [email, setEmail] = useState("");
   const [notes, setNotes] = useState("");
+  const [honeypot, setHoneypot] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [sentSchool, setSentSchool] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const startedAtRef = useRef(Date.now());
 
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    const title = school.trim()
+  const githubIssueUrl = `${ISSUES_URL}/new?${new URLSearchParams({
+    title: school.trim()
       ? `[University] Add support for ${school.trim()}`
-      : "[University] Add support for <your university>";
-    const body = [
+      : "[University] Add support for <your university>",
+    body: [
       `University: ${school.trim() || "<name>"}`,
       `LMS: ${lms}`,
       `Student portal (SIS): ${sis}`,
       notes.trim() ? `\nNotes:\n${notes.trim()}` : "",
     ]
       .filter(Boolean)
-      .join("\n");
-    const url = `${ISSUES_URL}/new?${new URLSearchParams({
-      title,
-      body,
-      labels: "university",
-    }).toString()}`;
-    window.open(url, "_blank", "noopener,noreferrer");
+      .join("\n"),
+    labels: "university",
+  }).toString()}`;
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (submitting) return;
+    setError(null);
+    setSubmitting(true);
+
+    const res = await submitFeedback({
+      kind: "university",
+      school: school.trim(),
+      lms,
+      sis,
+      email: email.trim() || undefined,
+      message: notes.trim() || undefined,
+      website: honeypot,
+      startedAt: startedAtRef.current,
+    });
+
+    setSubmitting(false);
+    if (res.ok) {
+      setSentSchool(school.trim());
+      setSchool("");
+      setNotes("");
+      setEmail("");
+      startedAtRef.current = Date.now();
+    } else {
+      setError(res.error);
+    }
   };
 
   return (
@@ -175,8 +205,8 @@ export function UniversitiesPage() {
                 Request your university.
               </h2>
               <p className="mt-4 text-[15.5px] leading-relaxed text-muted-foreground">
-                This opens a pre-filled GitHub issue with the portals your school uses. Nothing is
-                sent anywhere else. If you want to open a PR directly, check{" "}
+                No GitHub account needed. Send your school and portal details straight to the
+                maintainer, or open a manifest PR using{" "}
                 <a
                   href={UNIVERSITIES_GUIDE_URL}
                   target="_blank"
@@ -189,71 +219,149 @@ export function UniversitiesPage() {
               </p>
             </div>
 
-            <form onSubmit={handleSubmit} className="card space-y-5 p-7 lg:col-span-7">
-              <div>
-                <label htmlFor="school-name" className="eyebrow block">
-                  University name
-                </label>
-                <input
-                  id="school-name"
-                  type="text"
-                  required
-                  value={school}
-                  onChange={(e) => setSchool(e.target.value)}
-                  placeholder="e.g. University of Waterloo"
-                  className="mt-2 h-11 w-full rounded-xl border-[1.5px] border-border bg-black px-3.5 text-[15px] text-foreground placeholder:text-muted-foreground/60 focus:border-foreground focus:outline-none"
-                />
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label id="school-lms-label" htmlFor="school-lms" className="eyebrow block">
-                    LMS platform
-                  </label>
-                  <Select
-                    id="school-lms"
-                    labelId="school-lms-label"
-                    value={lms}
-                    options={LMS_OPTIONS}
-                    onChange={setLms}
-                    className="mt-2"
-                  />
+            <div className="lg:col-span-7">
+              {sentSchool ? (
+                <div className="card p-8">
+                  <div className="flex items-center gap-3">
+                    <CheckCircle2 className="size-6 flex-none text-foreground" aria-hidden />
+                    <h3 className="font-display text-[22px] font-bold tracking-[-0.02em]">
+                      Request sent
+                    </h3>
+                  </div>
+                  <p className="mt-3 text-[15px] leading-relaxed text-muted-foreground">
+                    Thanks for submitting <strong className="text-foreground">{sentSchool}</strong>.
+                    We will look into its LMS and student portal adapters.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSentSchool(null)}
+                    className="btn-ghost mt-6 h-10 px-4 text-[14px]"
+                  >
+                    Submit another school
+                  </button>
                 </div>
+              ) : (
+                <form onSubmit={handleSubmit} className="card space-y-5 p-7">
+                  <div className="sr-only" aria-hidden="true">
+                    <label htmlFor="school-website">Website</label>
+                    <input
+                      id="school-website"
+                      type="text"
+                      tabIndex={-1}
+                      autoComplete="off"
+                      value={honeypot}
+                      onChange={(e) => setHoneypot(e.target.value)}
+                    />
+                  </div>
 
-                <div>
-                  <label id="school-sis-label" htmlFor="school-sis" className="eyebrow block">
-                    Student portal (SIS)
-                  </label>
-                  <Select
-                    id="school-sis"
-                    labelId="school-sis-label"
-                    value={sis}
-                    options={SIS_OPTIONS}
-                    onChange={setSis}
-                    className="mt-2"
-                  />
-                </div>
-              </div>
+                  <div>
+                    <label htmlFor="school-name" className="eyebrow block">
+                      University name
+                    </label>
+                    <input
+                      id="school-name"
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={school}
+                      onChange={(e) => setSchool(e.target.value)}
+                      placeholder="e.g. University of Waterloo"
+                      className="mt-2 h-11 w-full rounded-xl border-[1.5px] border-border bg-black px-3.5 text-[15px] text-foreground placeholder:text-muted-foreground/60 focus:border-foreground focus:outline-none"
+                    />
+                  </div>
 
-              <div>
-                <label htmlFor="school-notes" className="eyebrow block">
-                  Portal URLs or SSO details (optional)
-                </label>
-                <textarea
-                  id="school-notes"
-                  rows={3}
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Does one login cover LMS + timetable + degree audit?"
-                  className="mt-2 w-full rounded-xl border-[1.5px] border-border bg-black p-3.5 text-[15px] text-foreground placeholder:text-muted-foreground/60 focus:border-foreground focus:outline-none"
-                />
-              </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label id="school-lms-label" htmlFor="school-lms" className="eyebrow block">
+                        LMS platform
+                      </label>
+                      <Select
+                        id="school-lms"
+                        labelId="school-lms-label"
+                        value={lms}
+                        options={LMS_OPTIONS}
+                        onChange={setLms}
+                        className="mt-2"
+                      />
+                    </div>
 
-              <button type="submit" className="btn-primary">
-                <Plus className="size-4" aria-hidden />
-                Open pre-filled GitHub issue
-              </button>
-            </form>
+                    <div>
+                      <label id="school-sis-label" htmlFor="school-sis" className="eyebrow block">
+                        Student portal (SIS)
+                      </label>
+                      <Select
+                        id="school-sis"
+                        labelId="school-sis-label"
+                        value={sis}
+                        options={SIS_OPTIONS}
+                        onChange={setSis}
+                        className="mt-2"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="school-email" className="eyebrow block">
+                      Your email (optional)
+                    </label>
+                    <input
+                      id="school-email"
+                      type="email"
+                      maxLength={120}
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="Only if you want a reply when your school is added"
+                      className="mt-2 h-11 w-full rounded-xl border-[1.5px] border-border bg-black px-3.5 text-[15px] text-foreground placeholder:text-muted-foreground/60 focus:border-foreground focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="school-notes" className="eyebrow block">
+                      Portal URLs or SSO details (optional)
+                    </label>
+                    <textarea
+                      id="school-notes"
+                      rows={3}
+                      maxLength={2000}
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      placeholder="Does one login cover LMS + timetable + degree audit?"
+                      className="mt-2 w-full rounded-xl border-[1.5px] border-border bg-black p-3.5 text-[15px] text-foreground placeholder:text-muted-foreground/60 focus:border-foreground focus:outline-none"
+                    />
+                  </div>
+
+                  {error && (
+                    <p
+                      role="alert"
+                      className="rounded-xl border border-border-strong bg-black px-4 py-3 text-[14px] text-foreground"
+                    >
+                      {error}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+                    <button type="submit" disabled={submitting} className="btn-primary">
+                      {submitting ? (
+                        <Loader2 className="size-4 animate-spin" aria-hidden />
+                      ) : (
+                        <Send className="size-4" aria-hidden />
+                      )}
+                      {submitting ? "Sending..." : "Send request"}
+                    </button>
+
+                    <a
+                      href={githubIssueUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 text-[13.5px] text-muted-foreground transition-colors hover:text-foreground"
+                    >
+                      Prefer GitHub? Open an issue
+                      <ArrowUpRight className="size-3.5" aria-hidden />
+                    </a>
+                  </div>
+                </form>
+              )}
+            </div>
           </div>
         </div>
       </section>

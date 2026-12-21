@@ -2,7 +2,6 @@ import { Link } from "@/lib/router";
 import {
   ANALYTICS_PRIVACY_URL,
   CONTRIBUTING_URL,
-  ISSUES_URL,
   LICENSE_URL,
   REPO_URL,
   SECURITY_URL,
@@ -35,8 +34,9 @@ const COLS = [
   {
     h: "Open Source",
     links: [
+      { l: "Send feedback", to: "/feedback" },
       { l: "GitHub repository", to: REPO_URL },
-      { l: "Report a bug", to: `${ISSUES_URL}/new` },
+      { l: "Report a bug", to: "/feedback?kind=bug" },
       { l: "Contribute", to: CONTRIBUTING_URL },
       { l: "MIT License", to: LICENSE_URL },
     ],

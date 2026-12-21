@@ -12,6 +12,7 @@ import { Universities } from "@/components/sections/universities";
 import { useRoute } from "@/lib/router";
 import { ChangelogPage } from "@/pages/changelog";
 import { DownloadsPage } from "@/pages/downloads";
+import { FeedbackPage } from "@/pages/feedback";
 import { McpPage } from "@/pages/mcp";
 import { PressPage } from "@/pages/press";
 import { ThemesPage } from "@/pages/themes";
@@ -53,6 +54,7 @@ export function App() {
         {route === "/universities" && <UniversitiesPage />}
         {route === "/themes" && <ThemesPage />}
         {route === "/press" && <PressPage />}
+        {route === "/feedback" && <FeedbackPage />}
       </main>
       <Footer />
     </>

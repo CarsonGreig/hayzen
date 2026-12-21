@@ -1,8 +1,8 @@
-import { ArrowUpRight, Bug, GitPullRequest, Sparkles } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Bug, GitPullRequest, Sparkles } from "lucide-react";
 import { CopyBlock } from "@/components/copy-block";
 import { DownloadPicker } from "@/components/download-picker";
 import { Link } from "@/lib/router";
-import { CONTRIBUTING_URL, FROM_SOURCE_CMD, ISSUES_URL } from "@/lib/site";
+import { CONTRIBUTING_URL, FROM_SOURCE_CMD } from "@/lib/site";
 
 export function Download() {
   return (
@@ -24,28 +24,24 @@ export function Download() {
           <div className="space-y-4 lg:col-span-5">
             <CopyBlock label="Or build from source" text={FROM_SOURCE_CMD} />
             <div className="grid grid-cols-3 gap-2.5 text-[13px]">
-              <a
-                href={`${ISSUES_URL}/new?labels=bug`}
-                target="_blank"
-                rel="noreferrer"
+              <Link
+                to="/feedback?kind=bug"
                 className="card flex items-center justify-between gap-2 px-3.5 py-3 text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground"
               >
                 <span className="inline-flex items-center gap-1.5">
                   <Bug className="size-3.5" aria-hidden /> Bug
                 </span>
-                <ArrowUpRight className="size-3.5 opacity-60" aria-hidden />
-              </a>
-              <a
-                href={`${ISSUES_URL}/new?labels=enhancement`}
-                target="_blank"
-                rel="noreferrer"
+                <ArrowRight className="size-3.5 opacity-60" aria-hidden />
+              </Link>
+              <Link
+                to="/feedback?kind=idea"
                 className="card flex items-center justify-between gap-2 px-3.5 py-3 text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground"
               >
                 <span className="inline-flex items-center gap-1.5">
                   <Sparkles className="size-3.5" aria-hidden /> Idea
                 </span>
-                <ArrowUpRight className="size-3.5 opacity-60" aria-hidden />
-              </a>
+                <ArrowRight className="size-3.5 opacity-60" aria-hidden />
+              </Link>
               <a
                 href={CONTRIBUTING_URL}
                 target="_blank"

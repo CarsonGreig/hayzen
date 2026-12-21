@@ -7,7 +7,8 @@ export type RoutePath =
   | "/mcp"
   | "/universities"
   | "/themes"
-  | "/press";
+  | "/press"
+  | "/feedback";
 
 const ROUTE_ALIASES: Record<string, RoutePath> = {
   "/": "/",
@@ -19,6 +20,8 @@ const ROUTE_ALIASES: Record<string, RoutePath> = {
   "/universities": "/universities",
   "/themes": "/themes",
   "/press": "/press",
+  "/feedback": "/feedback",
+  "/contact": "/feedback",
 };
 
 const ROUTE_META: Record<RoutePath, { title: string; description: string }> = {
@@ -57,6 +60,11 @@ const ROUTE_META: Record<RoutePath, { title: string; description: string }> = {
     description:
       "Official descriptions, project facts, logos, monochrome palette, and screenshots for Hayzen.",
   },
+  "/feedback": {
+    title: "Feedback & Bug Reports · Hayzen",
+    description:
+      "Report a bug, suggest a feature, or message the Hayzen maintainer directly without needing a GitHub account.",
+  },
 };
 
 export function normalizeRoute(pathname: string): RoutePath {
@@ -85,10 +93,11 @@ export function navigate(to: string) {
   if (typeof window === "undefined") return;
   const url = new URL(to, window.location.origin);
   const nextPath = normalizeRoute(url.pathname);
+  const nextSearch = url.search;
   const nextHash = url.hash;
-  const full = `${nextPath}${nextHash}`;
+  const full = `${nextPath}${nextSearch}${nextHash}`;
 
-  if (window.location.pathname + window.location.hash !== full) {
+  if (window.location.pathname + window.location.search + window.location.hash !== full) {
     window.history.pushState(null, "", full);
   }
   notify();

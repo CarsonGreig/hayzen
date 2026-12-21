@@ -86,6 +86,8 @@ describe("normalizeRoute", () => {
     expect(normalizeRoute("/ai")).toBe("/mcp");
     expect(normalizeRoute("/themes")).toBe("/themes");
     expect(normalizeRoute("/press/")).toBe("/press");
+    expect(normalizeRoute("/feedback")).toBe("/feedback");
+    expect(normalizeRoute("/contact/")).toBe("/feedback");
     expect(normalizeRoute("/does-not-exist")).toBe("/");
   });
 });

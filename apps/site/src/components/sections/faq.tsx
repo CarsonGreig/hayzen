@@ -65,17 +65,22 @@ export function Faq() {
               Questions students ask.
             </h2>
             <p className="mt-4 text-[15px] leading-relaxed text-muted-foreground">
-              Still wondering about something? Ask or search on GitHub.
+              Still wondering about something? Send a message directly or search GitHub.
             </p>
-            <a
-              href={ISSUES_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="mt-5 inline-flex items-center gap-1.5 text-[14.5px] font-medium text-foreground underline underline-offset-4"
-            >
-              Open GitHub issues
-              <ArrowUpRight className="size-4" aria-hidden />
-            </a>
+            <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-[14.5px] font-medium">
+              <Link to="/feedback" className="text-foreground underline underline-offset-4">
+                Send feedback
+              </Link>
+              <a
+                href={ISSUES_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 text-muted-foreground underline underline-offset-4 hover:text-foreground"
+              >
+                GitHub issues
+                <ArrowUpRight className="size-4" aria-hidden />
+              </a>
+            </div>
           </div>
 
           <div className="divide-y-[1.5px] divide-border border-y-[1.5px] border-border lg:col-span-8">
