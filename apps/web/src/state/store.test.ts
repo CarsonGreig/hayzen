@@ -2,11 +2,13 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_CONTEXT_ITEMS } from "~/lib/studyContext";
+import { LiveRpcClient } from "~/rpc/client";
 import {
   clampSideViewWidth,
   HayzenProvider,
   SIDE_VIEW_DEFAULT_WIDTH,
   SIDE_VIEW_MIN_WIDTH,
+  useHayzen,
   useStudy,
   useUi,
 } from "./store";
@@ -47,6 +49,69 @@ describe("clampSideViewWidth", () => {
       SIDE_VIEW_DEFAULT_WIDTH,
     );
     expect(clampSideViewWidth(600, { viewportWidth: 800, sidebarOpen: true })).toBe(600);
+  });
+});
+
+describe("syncAll", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("joins a sync that is already running, and can run again after it fails", async () => {
+    let settle!: { resolve: (v: unknown) => void; reject: (e: Error) => void };
+    const call = vi
+      .spyOn(LiveRpcClient.prototype, "call")
+      .mockImplementation((method) =>
+        method === "university.syncAll"
+          ? (new Promise((resolve, reject) => (settle = { resolve, reject })) as never)
+          : (new Promise(() => {}) as never),
+      );
+    const syncs = () => call.mock.calls.filter(([m]) => m === "university.syncAll").length;
+    let syncAll!: ReturnType<typeof useHayzen>["syncAll"];
+    function Probe() {
+      ({ syncAll } = useHayzen());
+      return null;
+    }
+    renderToStaticMarkup(createElement(HayzenProvider, null, createElement(Probe)));
+
+    const both = [syncAll(), syncAll()];
+    expect(syncs()).toBe(1);
+    settle.resolve({ coursesSynced: 4, connections: [] });
+    const [first, second] = await Promise.all(both);
+    expect(first).toMatchObject({ coursesSynced: 4 });
+    expect(second).toBe(first);
+
+    const failing = syncAll();
+    settle.reject(new Error("offline"));
+    await expect(failing).rejects.toThrow("offline");
+    void syncAll();
+    expect(syncs()).toBe(3);
+  });
+
+  it("starts a new sync after signing in, once the one that missed the sign-in ends", async () => {
+    const finish: Array<(value: unknown) => void> = [];
+    vi.spyOn(LiveRpcClient.prototype, "call").mockImplementation(
+      (method) =>
+        new Promise((resolve) => {
+          if (method === "university.syncAll") finish.push(resolve);
+        }) as never,
+    );
+    let syncAll!: ReturnType<typeof useHayzen>["syncAll"];
+    function Probe() {
+      ({ syncAll } = useHayzen());
+      return null;
+    }
+    renderToStaticMarkup(createElement(HayzenProvider, null, createElement(Probe)));
+
+    void syncAll();
+    const signedIn = [syncAll({ fresh: true }), syncAll({ fresh: true })];
+    expect(finish).toHaveLength(1);
+    finish[0]!({ coursesSynced: 1, connections: [] });
+    await vi.waitFor(() => expect(finish).toHaveLength(2));
+    finish[1]!({ coursesSynced: 4, connections: [] });
+    for (const summary of await Promise.all(signedIn))
+      expect(summary).toMatchObject({ coursesSynced: 4 });
+    expect(finish).toHaveLength(2);
   });
 });
 

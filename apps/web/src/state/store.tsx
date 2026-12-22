@@ -73,7 +73,8 @@ export interface HayzenStore {
   readonly renameThread: (threadId: ThreadId, title: string) => Promise<void>;
   readonly pinThread: (threadId: ThreadId, pinned: boolean) => Promise<void>;
   /** One click: sync every platform of the student's university (auto-prompts sign-in once if SSO expired). */
-  readonly syncAll: () => Promise<SyncSummary>;
+  /** Joins a running sync, unless `fresh`: then it starts a new one after it, to include a new sign-in. */
+  readonly syncAll: (options?: { readonly fresh?: boolean }) => Promise<SyncSummary>;
   /** One click: open university sign-in and immediately sync all platforms once authenticated. */
   readonly signInAndSync: (universityId?: UniversityId) => Promise<SyncSummary | null>;
   readonly syncing: boolean;
@@ -290,7 +291,7 @@ export interface SideTab {
   readonly pageNumber?: number;
   readonly sourceId?: SourceId;
   /** Flashcards tab: optional course filter it was opened with. */
-  readonly courseId?: CourseId;
+  readonly courseId?: CourseId | undefined;
 }
 
 export interface WindowRect {
@@ -654,7 +655,7 @@ function useStudyState(
           title: "Flashcards",
           ...(courseId ? { courseId } : {}),
         }),
-        courseId ? { courseId } : undefined,
+        { courseId },
       );
     },
     [upsertTab],
@@ -1234,7 +1235,7 @@ export function HayzenProvider({ children }: { readonly children: ReactNode }) {
     }
   }, [transport]);
 
-  const syncAll = useCallback(async (): Promise<SyncSummary> => {
+  const runSync = useCallback(async (): Promise<SyncSummary> => {
     setSyncing(true);
     setSyncProgress(null);
     setSyncLog([]);
@@ -1286,6 +1287,17 @@ export function HayzenProvider({ children }: { readonly children: ReactNode }) {
     }
   }, [transport, refresh, runSyncOnce, settings?.universityId]);
 
+  const syncInFlight = useRef<Promise<SyncSummary> | null>(null);
+  const syncAll = useCallback(
+    async (options?: { readonly fresh?: boolean }) => {
+      if (options?.fresh) await syncInFlight.current?.catch(() => undefined);
+      return (syncInFlight.current ??= runSync().finally(() => {
+        syncInFlight.current = null;
+      }));
+    },
+    [runSync],
+  );
+
   const signInAndSync = useCallback(
     async (universityId?: UniversityId): Promise<SyncSummary | null> => {
       const targetUni = universityId ?? settings?.universityId;
@@ -1295,7 +1307,7 @@ export function HayzenProvider({ children }: { readonly children: ReactNode }) {
       );
       await refresh();
       if (conn.state !== "connected") return null;
-      return syncAll();
+      return syncAll({ fresh: true });
     },
     [transport, settings?.universityId, refresh, syncAll],
   );

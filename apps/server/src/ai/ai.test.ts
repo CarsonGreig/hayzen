@@ -100,6 +100,9 @@ function fakeStore() {
       t.messageCount++;
       return message;
     },
+    async deleteThread(id: ThreadId) {
+      return threads.delete(id);
+    },
     async truncateThread(id: ThreadId, fromMessageId: string) {
       const t = threads.get(id);
       const at = t?.messages.findIndex((m) => m.id === fromMessageId) ?? -1;
@@ -691,6 +694,33 @@ describe("AiService chat", () => {
     }
     expect(threads.get(done!.threadId)!.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
   });
+
+  it("drops a new chat stopped before anything arrived, but never an existing one", async () => {
+    const { store, threads } = fakeStore();
+    let controller = new AbortController();
+    const answer = textModel(["Hi."]);
+    const ai = createAiService({
+      store,
+      secrets: memorySecrets(),
+      modelFactory: async (...args) => {
+        controller.abort();
+        return answer(...args);
+      },
+    });
+    await ai.saveProvider({ id: "anthropic", apiKey: "sk-test" });
+    const events = await collect(ai.streamChat({ prompt: "Never mind" }, controller.signal));
+    expect(events).toMatchObject([{ type: "error", code: "Cancelled" }]);
+    expect(events[0]!.threadId).toMatch(/^thr_unsaved_/);
+    expect(threads.size).toBe(0);
+
+    controller = new AbortController();
+    const { id: threadId } = await store.createThread("Kept");
+    const kept = await collect(
+      ai.streamChat({ threadId, prompt: "Never mind" }, controller.signal),
+    );
+    expect(kept).toMatchObject([{ type: "error", code: "Cancelled", threadId }]);
+    expect(threads.get(threadId)!.messages.map((m) => m.role)).toEqual(["user"]);
+  });
 });
 
 /** Streams the given text chunks as one plain answer, with no tool calls. */
@@ -730,6 +760,64 @@ it("accepts only standalone structured local tool requests", () => {
 });
 
 describe("local CLI streaming", () => {
+  const askAntigravity = async () => {
+    for await (const _ of streamLocalCliChat({
+      id: "agy_cli",
+      model: "default",
+      systemPrompt: "",
+      contextText: "",
+      history: [],
+      prompt: "hi",
+      signal: AbortSignal.timeout(10_000),
+    })) {
+      // no output expected
+    }
+  };
+
+  it("tells the student when the CLI is missing", async () => {
+    const home = mkdtempSync(join(tmpdir(), "hayzen-cli-home-"));
+    for (const name of ["HOME", "USERPROFILE", "LOCALAPPDATA", "PATH"]) vi.stubEnv(name, home);
+    try {
+      await expect(askAntigravity()).rejects.toMatchObject({
+        code: "Unavailable",
+        message: expect.stringContaining("Could not find `agy`"),
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "tells the student to sign in, but not what else the CLI printed",
+    async () => {
+      const home = mkdtempSync(join(tmpdir(), "hayzen-cli-home-"));
+      const bin = join(home, ".local", "bin");
+      mkdirSync(bin, { recursive: true });
+      const script = join(bin, "agy");
+      const prints = (text: string) => {
+        writeFileSync(
+          script,
+          `#!${process.execPath}\nconsole.error(${JSON.stringify(text)});\nprocess.exitCode = 1;\n`,
+        );
+        chmodSync(script, 0o755);
+      };
+      vi.stubEnv("HOME", home);
+      try {
+        prints("Authentication required");
+        await expect(askAntigravity()).rejects.toMatchObject({
+          code: "Unavailable",
+          message: expect.stringContaining("needs sign-in"),
+        });
+        prints("private path");
+        await expect(askAntigravity()).rejects.not.toHaveProperty("code");
+      } finally {
+        vi.unstubAllEnvs();
+        rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.skipIf(process.platform === "win32")(
     "ends the turn promptly when cancelled even if the CLI ignores SIGTERM",
     async () => {
