@@ -11,6 +11,7 @@ import {
   net,
   Notification,
   protocol,
+  screen,
   shell,
   type IpcMainInvokeEvent,
 } from "electron";
@@ -32,6 +33,7 @@ import { createElectronBrightspaceBridge } from "./browser-session.js";
 import { createElectronSafeStorage, electronSessionCookieCipher } from "./safe-storage.js";
 import { createSessionCookieVault } from "./session-cookie-vault.js";
 import {
+  ensureVisibleBounds,
   isTrustedRendererOrigin,
   parseWindowBounds,
   resolveAppProtocolPath,
@@ -120,6 +122,7 @@ const devUrl = process.env.HAYZEN_DEV_URL;
 
 let mainWindow: BrowserWindow | null = null;
 let serverInstance: HayzenServerInstance | null = null;
+let quitting = false;
 
 // Windows attributes toasts to the AppUserModelId; installers register "ca.hayzen.desktop" (the
 // electron-builder appId) on the Start Menu shortcut. Dev runs use the exe path so toasts still show.
@@ -240,7 +243,10 @@ function registerAppProtocol(): void {
 }
 
 async function createMainWindow(): Promise<BrowserWindow> {
-  const bounds = loadBounds();
+  const bounds = ensureVisibleBounds(
+    loadBounds(),
+    screen.getAllDisplays().map((display) => display.workArea),
+  );
   const icon = resolveIconPath();
 
   const win = new BrowserWindow({
@@ -482,6 +488,10 @@ if (!gotLock) {
     let serverPromise: Promise<HayzenServerInstance> | null = null;
     const launchServer = () => {
       const p = startServer().then((srv) => {
+        if (quitting) {
+          void srv.close();
+          throw new Error("Hayzen is quitting.");
+        }
         serverInstance = srv;
         return srv;
       });
@@ -598,6 +608,7 @@ if (!gotLock) {
   });
 
   app.on("before-quit", () => {
+    quitting = true;
     const srv = serverInstance;
     serverInstance = null;
     if (srv) {
