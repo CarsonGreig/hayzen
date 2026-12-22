@@ -69,6 +69,7 @@ import { configureSqliteDatabase, migrateSqliteDatabase } from "./schema.js";
 import {
   archiveBeforeBrightspaceSync,
   archiveBeforeSisSync,
+  pruneDroppedCourse,
   archiveList,
   archivedMaterialByHash,
   incomingCourseTerm,
@@ -1282,6 +1283,7 @@ export class SqliteEngine {
   applyBrightspaceSync(payload: {
     universityId: UniversityId;
     lmsDriver?: "canvas_lms" | "moodle_lms";
+    completeEnrollmentOrgIds?: readonly string[];
     courses: ReadonlyArray<Course>;
     assessments: ReadonlyArray<Assessment>;
     announcements?: ReadonlyArray<Announcement> | undefined;
@@ -1306,35 +1308,16 @@ export class SqliteEngine {
         : incomingCourseTerm(payload.courses);
       const existingCourses = new Map(this.readAllJson<Course>("courses").map((c) => [c.id, c]));
 
-      // Prune stale Brightspace-synced courses (old terms, clubs, previous retake attempts)
-      // when a non-empty current-term course set arrives from Brightspace.
-      if (shouldPruneBrightspace && payload.courses.length > 0 && detectedTerm) {
-        const keepIds = new Set<string>(payload.courses.map((c) => c.id));
-        const delCourse = this.activeDb.prepare("DELETE FROM courses WHERE id = ?");
-        const delCourseAsmts = this.activeDb.prepare(
-          "DELETE FROM assessments WHERE course_id = ? AND id LIKE 'asmt_bs_%'",
-        );
-        const delCourseMatsFts = this.stmt(
-          this.activeDb,
-          "DELETE FROM material_chunks_fts WHERE rowid IN (SELECT mp.rowid FROM material_pages mp JOIN materials m ON m.id = mp.material_id WHERE m.course_id = ? AND m.id LIKE 'mat_bs_%')",
-        );
-        const delCourseMats = this.activeDb.prepare(
-          "DELETE FROM materials WHERE course_id = ? AND id LIKE 'mat_bs_%'",
-        );
-        const delCourseSources = this.activeDb.prepare(
-          "DELETE FROM sources WHERE course_id = ? AND id LIKE 'src_bs_%'",
-        );
-        const delCourseAnnouncements = this.activeDb.prepare(
-          "DELETE FROM announcements WHERE course_id = ? AND id LIKE 'ann_bs_%'",
-        );
-        for (const [id] of existingCourses) {
-          if (id.startsWith("course_bs_") && !keepIds.has(id)) {
-            delCourseAsmts.run(id);
-            delCourseMatsFts.run(id);
-            delCourseMats.run(id);
-            delCourseSources.run(id);
-            delCourseAnnouncements.run(id);
-            delCourse.run(id);
+      // A feed that selects no current course is no evidence that every course was dropped.
+      if (
+        shouldPruneBrightspace &&
+        payload.courses.length > 0 &&
+        payload.completeEnrollmentOrgIds
+      ) {
+        const enrolled = new Set(payload.completeEnrollmentOrgIds.map((id) => "course_bs_" + id));
+        for (const course of existingCourses.values()) {
+          if (course.id.startsWith("course_bs_") && !enrolled.has(course.id)) {
+            pruneDroppedCourse(this.activeDb, course, payload.syncedAt, this.getRevision());
           }
         }
       }
@@ -1353,11 +1336,12 @@ export class SqliteEngine {
           ...(prev?.instructor ? { instructor: prev.instructor } : {}),
           ...(prev?.email ? { email: prev.email } : {}),
         };
+        existingCourses.set(merged.id, merged);
         insCourse.run(merged.id, JSON.stringify(merged));
       }
 
       const insAsmt = this.activeDb.prepare(
-        "INSERT INTO assessments (id, course_id, json) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET json = excluded.json",
+        "INSERT INTO assessments (id, course_id, json) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET course_id = excluded.course_id, json = excluded.json",
       );
       const prevAssessments = new Map(
         this.readAllJson<Assessment>("assessments").map((a) => [a.id, a]),
@@ -1401,8 +1385,13 @@ export class SqliteEngine {
         ]
           .join("\n\n")
           .slice(0, 4000);
+        const categories = existingCourses.get(fresh.courseId)?.grading?.categories;
+        const categorized = earlier.find((a) => categories?.some((c) => c.id === a.categoryId));
         const prev: Assessment | undefined = base && {
           ...base,
+          due: earlier.find((a) => a.due)?.due,
+          categoryId: categorized?.categoryId,
+          categoryWeight: categorized?.categoryWeight,
           score: earlier.find((x) => x.score !== null)?.score ?? null,
           weight: earlier.find((x) => x.weight !== null)?.weight ?? null,
           ...(earlier.some((x) => x.state === "excused") ? { state: "excused" as const } : {}),
@@ -1603,7 +1592,7 @@ export class SqliteEngine {
     transcript: ReadonlyArray<TranscriptCourse>;
     holds: ReadonlyArray<StudentHold>;
     holdsSynced?: boolean | undefined;
-    profile?: StudentProfile | undefined;
+    profile?: Partial<StudentProfile> | undefined;
     sources: ReadonlyArray<Source>;
     termLabel?: string | undefined;
     syncedAt: string;
@@ -1654,7 +1643,7 @@ export class SqliteEngine {
           const matched =
             instrByCourseId.get(course.id)?.instructor ??
             instrByCode.get(normCode(course.code))?.instructor;
-          if (matched && course.instructor !== matched) {
+          if (matched && !course.instructor?.trim()) {
             updCourse.run(JSON.stringify({ ...course, instructor: matched }), course.id);
           }
         }
@@ -1701,7 +1690,19 @@ export class SqliteEngine {
       }
 
       if (payload.profile) {
-        this.setMeta(this.activeDb, "student_profile_json", JSON.stringify(payload.profile));
+        const stored = this.getMeta(this.activeDb, "student_profile_json");
+        const fields = Object.fromEntries(
+          Object.entries(payload.profile).filter(([, value]) => value !== undefined),
+        );
+        this.setMeta(
+          this.activeDb,
+          "student_profile_json",
+          JSON.stringify({
+            registrationWindows: [],
+            ...(stored ? JSON.parse(stored) : {}),
+            ...fields,
+          }),
+        );
       }
       if (sisTerm) {
         this.setMeta(this.activeDb, "term_label", sisTerm);

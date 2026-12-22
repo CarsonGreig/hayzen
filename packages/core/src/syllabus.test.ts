@@ -295,6 +295,10 @@ describe("deterministic grade engine drop-lowest with missed & unattempted work"
     ];
 
     const rules = parseSyllabusDropRules("Labs: 20% (best 4 of 5 labs count). Final Exam: 80%.");
+    expect(
+      applyDropRulesToCourse(flatCourse, flatAssessments, [{ ...rules[0]!, weight: 30 }]).course
+        .grading,
+    ).toBeUndefined();
     const applied = applyDropRulesToCourse(flatCourse, flatAssessments, rules);
     expect(applied.course.grading?.categories).toHaveLength(1);
     expect(applied.course.grading?.categories[0]).toMatchObject({
@@ -311,4 +315,54 @@ describe("deterministic grade engine drop-lowest with missed & unattempted work"
     expect(grades.summary.earned).toBeCloseTo(86, 5);
     expect(grades.simulation.projectedFinal).toBeCloseTo(86, 5);
   });
+});
+
+it("scopes category names and percentages to their drop rule", () => {
+  expect(
+    parseSyllabusDropRules("Final exam 55%, assignments 30%, quizzes 15% (lowest quiz dropped)."),
+  ).toMatchObject([{ kind: "Quiz", weight: 15 }]);
+  expect(parseSyllabusDropRules("Lab reports: best 5 out of 6, 25%.")).toMatchObject([
+    { kind: "Lab", dropLowest: 1, expectedItems: 6, weight: 25 },
+  ]);
+  const rules = parseSyllabusDropRules("Final exam 40%, assignments 30%, lowest quiz dropped.");
+  expect(rules).toMatchObject([{ kind: "Quiz" }]);
+  expect(rules[0]?.weight).toBeUndefined();
+  expect(parseSyllabusDropRules("Assignments and quizzes: lowest dropped.")).toEqual([]);
+  const two = parseSyllabusDropRules("The lowest two quiz grades are dropped");
+  expect(two).toMatchObject([{ dropLowest: 2 }]);
+  expect(two[0]?.expectedItems).toBeUndefined();
+});
+
+it("keeps a rule together when commas only separate its count, drop and weight", () => {
+  for (const [line, rule] of [
+    ["Quizzes: 10 quizzes, best 8 count.", { kind: "Quiz", dropLowest: 2, expectedItems: 10 }],
+    ["5 labs, best 4 count.", { kind: "Lab", dropLowest: 1, expectedItems: 5 }],
+    [
+      "Assignments: 6 assignments, lowest 2 dropped, 30%.",
+      { kind: "Assignment", dropLowest: 2, expectedItems: 6, weight: 30 },
+    ],
+    [
+      "There will be 10 quizzes, the lowest 2 will be dropped, worth 10%.",
+      { kind: "Quiz", dropLowest: 2, expectedItems: 10, weight: 10 },
+    ],
+    ["Best 4 of 5 labs, worth 20%.", { kind: "Lab", dropLowest: 1, weight: 20 }],
+    [
+      "5 lab reports (20%); lowest lab report dropped.",
+      { kind: "Lab", dropLowest: 1, expectedItems: 5, weight: 20 },
+    ],
+    ["Labs 20%, best 4 of 5, final exam 40%.", { kind: "Lab", dropLowest: 1, weight: 20 }],
+  ] as const)
+    expect(parseSyllabusDropRules(line), line).toMatchObject([rule]);
+});
+
+it("does not take a weight from a neighbouring component", () => {
+  for (const line of [
+    "Participation 10%, best 4 of 5 labs.",
+    "Labs, participation 10%, best 4 of 5 labs.",
+    "Midterm 20%, final exam 40%, lowest midterm dropped.",
+  ]) {
+    const rules = parseSyllabusDropRules(line);
+    expect(rules, line).toHaveLength(1);
+    expect(rules[0]?.weight, line).toBeUndefined();
+  }
 });

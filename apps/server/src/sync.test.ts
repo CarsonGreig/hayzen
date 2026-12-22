@@ -1513,3 +1513,56 @@ describe("uOttawa uoCampus (PeopleSoft) sync", () => {
     }
   }, 30_000);
 });
+
+it.each([true, false])(
+  "passes raw enrollment membership only after complete paging (hasMore %s)",
+  async (hasMore) => {
+    const store = createSqliteSemesterStore({ dataDir: makeTempDir() });
+    const apply = vi.spyOn(store, "applyBrightspaceSync");
+    const normal = makeWorkingBrightspaceJsonHandler();
+    const bridge: BrightspaceBridge = {
+      openSignInWindow: async () => {},
+      checkSession: async () => true,
+      clearSession: async () => {},
+      fetchJson: async (uni, path) => {
+        if (!path.includes("/myenrollments/")) return normal(uni, path);
+        return {
+          status: 200,
+          isJson: true,
+          redirectedToSso: false,
+          data: {
+            PagingInfo: { HasMoreItems: hasMore, Bookmark: "repeated" },
+            Items: [
+              {
+                OrgUnit: { Id: 1234, Name: "Student orientation", Code: "ORIENT" },
+                Access: { CanAccess: true, IsActive: true },
+              },
+              {
+                OrgUnit: { Id: 1235, Name: "SYSC2310A Digital Systems (LEC)", Code: "1235" },
+                Access: { CanAccess: true, IsActive: true },
+              },
+              {
+                OrgUnit: { Id: 1236, Name: "SYSC2310L4E Digital Systems (LAB)", Code: "1236" },
+                Access: { CanAccess: true, IsActive: true },
+              },
+              {
+                OrgUnit: { Id: 1237, Name: "MATH1004B Calculus (LEC)", Code: "1237" },
+                Access: { CanAccess: false, IsActive: false },
+              },
+            ],
+          },
+        };
+      },
+    };
+    try {
+      await createBrightspaceService({ store, bridge }).syncNow("carleton");
+      expect(apply.mock.calls[0]?.[0].courses.map((c) => c.id)).toEqual(["course_bs_1235"]);
+      // A closed course is still an enrollment.
+      expect(apply.mock.calls[0]?.[0].completeEnrollmentOrgIds).toEqual(
+        hasMore ? undefined : ["1234", "1235", "1236", "1237"],
+      );
+    } finally {
+      await store.close();
+    }
+  },
+);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ClassMeeting, CourseId, ExamEvent, ExamId, MeetingId } from "@hayzen/contracts";
-import { cleanCourseTitle } from "./clean.js";
+import { cleanCourseTitle, tidyTitle } from "./clean.js";
 import {
   classifyDateWindow,
   classifyTermRelativeToDate,
@@ -306,6 +306,9 @@ describe("current-term course selection", () => {
     ];
 
     const registered = extractRegisteredCourseCodes({ meetings, exams, now: DEC_5_2026 });
+    expect([
+      ...extractRegisteredCourseCodes({ meetings, exams, now: new Date("2027-01-01T17:00Z") }),
+    ]).toEqual([]);
     expect([...registered].sort()).toEqual(["CS201", "MATH210"]);
 
     const enrollments: EnrollmentCandidate[] = [
@@ -462,4 +465,101 @@ describe("current-term course selection", () => {
     expect(groups[0]!.primary.orgId).toBe("9002");
     expect(groups[0]!.companions.map((c) => c.orgId)).toEqual(["9001"]);
   });
+});
+
+describe("term ownership across New Year", () => {
+  const fall = makeEnrollment({ orgId: "1", semesterId: "f" });
+  const winter = makeEnrollment({
+    orgId: "2",
+    code: "CS 201",
+    term: "Winter 2027",
+    semesterId: "w",
+  });
+  const annual = makeEnrollment({ orgId: "3", code: "CS 301", term: "2026-2027", semesterId: "a" });
+  for (const day of [
+    "2026-12-15",
+    "2026-12-22",
+    "2026-12-31",
+    "2027-01-01",
+    "2027-01-05",
+    "2027-01-19",
+  ]) {
+    it(day, () => {
+      const now = new Date(day + "T17:00:00Z");
+      const owner = day.startsWith("2026") ? fall : winter;
+      for (const semesters of [
+        [],
+        [
+          { orgId: "f", name: fall.term },
+          { orgId: "w", name: winter.term },
+        ],
+      ]) {
+        for (const registeredCourseCodes of [[], [fall.code], [winter.code], [annual.code]]) {
+          for (const shell of [fall, { ...fall, endDate: "2026-12-31" }]) {
+            const selected = selectCurrentTermCourses([shell, winter, annual], {
+              now,
+              semesters,
+              registeredCourseCodes,
+            });
+            expect(selected.map((c) => c.orgId).sort()).toEqual([owner.orgId, "3"]);
+          }
+        }
+      }
+    });
+  }
+  it("uses buffered winter when no fall offering exists", () => {
+    expect(selectCurrentTermCourses([winter], { now: new Date("2026-12-31T17:00Z") })).toEqual([
+      winter,
+    ]);
+  });
+});
+
+it.each(["Été 2026", "Session d'été 2026", "2026 Été"])("recognizes %s", (term) => {
+  expect(parseAcademicTerm(term)?.label).toBe("Summer 2026");
+});
+it("removes French summer tags from course and activity titles", () => {
+  expect(cleanCourseTitle("BIO 1130 Biologie cellulaire (Été 2026)")).toBe("Biologie cellulaire");
+  expect(tidyTitle("Devoir 1 Été 2026")).toBe("Devoir 1");
+});
+
+it("uses the buffered offering even when the empty in-session parent semester is listed", () => {
+  const winter = makeEnrollment({
+    orgId: "2",
+    code: "CS 201",
+    term: "Winter 2027",
+    semesterId: "w",
+  });
+  expect(
+    selectCurrentTermCourses([winter], {
+      now: new Date("2026-12-31T17:00Z"),
+      semesters: [
+        { orgId: "f", name: "Fall 2026" },
+        { orgId: "w", name: "Winter 2027" },
+      ],
+      registeredCourseCodes: [winter.code],
+    }),
+  ).toEqual([winter]);
+});
+
+it("does not attach an ended Fall companion to a Winter retake", () => {
+  const winter = makeEnrollment({ orgId: "2", code: "CS 201", term: "Winter 2027" });
+  const fallLab = makeEnrollment({
+    orgId: "3",
+    code: "CS 201",
+    rawName: "CS201L4E Fall 2026",
+    term: "Fall 2026",
+  });
+  expect(
+    selectCurrentTermCourseGroups([winter, fallLab], { now: new Date("2027-01-05T17:00Z") }),
+  ).toEqual([{ primary: winter, companions: [] }]);
+});
+
+it("keeps a Spring course while its term is running, through June", () => {
+  const spring = makeEnrollment({ orgId: "4", code: "CS 201", term: "Spring 2027" });
+  const summer = makeEnrollment({ orgId: "5", code: "CS 305", term: "Summer 2027" });
+  for (const day of ["2027-02-10", "2027-05-06", "2027-05-28", "2027-06-20"]) {
+    const now = new Date(day + "T17:00Z");
+    expect(classifyTermRelativeToDate(parseAcademicTerm("Spring 2027")!, now)).toBe("current");
+    expect(selectCurrentTermCourses([spring, summer], { now })).toContainEqual(spring);
+  }
 });

@@ -516,6 +516,8 @@ export function createBrightspaceService(deps: {
             total: 1,
           });
           const allEnrollments = [];
+          const enrolledOrgIds: string[] = [];
+          let complete = false;
           let bookmark = "";
           const seenBookmarks = new Set<string>();
           for (let page = 0; page < 8; page++) {
@@ -526,7 +528,9 @@ export function createBrightspaceService(deps: {
             );
             const parsed = parseBrightspaceEnrollments(raw);
             allEnrollments.push(...parsed.enrollments);
-            if (!parsed.hasMore || !parsed.bookmark || seenBookmarks.has(parsed.bookmark)) break;
+            enrolledOrgIds.push(...parsed.orgIds);
+            complete = !parsed.hasMore;
+            if (complete || !parsed.bookmark || seenBookmarks.has(parsed.bookmark)) break;
             seenBookmarks.add(parsed.bookmark);
             bookmark = parsed.bookmark;
           }
@@ -827,6 +831,7 @@ export function createBrightspaceService(deps: {
             total: courses.length,
           });
 
+          if (signal?.aborted) throw new HayzenRpcError("Unavailable", "Sync cancelled.");
           const saved = await deps.store.applyBrightspaceSync({
             universityId,
             courses,
@@ -836,6 +841,7 @@ export function createBrightspaceService(deps: {
             materials: allMaterials,
             proposedChanges,
             retiredAssessments,
+            ...(complete ? { completeEnrollmentOrgIds: enrolledOrgIds } : {}),
             syncedAt: observedAt,
           });
 

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { selectToday } from "@hayzen/core";
+import { selectToday, selectCurrentTermCourses } from "@hayzen/core";
 import { createDemoSemester } from "@hayzen/core/demo";
 import type { AssessmentId, CourseId, CourseMaterial, MaterialId } from "@hayzen/contracts";
 import { cleanupTempDirs, makeTempDir } from "../test-support.js";
@@ -266,4 +266,295 @@ describe("term archive", () => {
       await store.close();
     }
   });
+});
+
+it.each(["incomplete", "filtered", "dropped"] as const)(
+  "preserves work for a %s enrollment",
+  (mode) => {
+    const engine = new SqliteEngine(makeTempDir());
+    try {
+      const old = feed("Fall 2026");
+      engine.applyBrightspaceSync(old);
+      engine.upsertMaterial(notebook, [{ pageNumber: 1, textContent: "Saved worksheet" }]);
+      engine.upsertAnnotation({ materialId, pageNumber: 1, kind: "highlight", quote: "Saved" });
+      engine.createFlashcards([{ materialId, front: "Question", back: "Answer" }]);
+      engine.createTask({ title: "Read", assessmentId });
+      const other = feed("Fall 2026", "Other", "course_bs_other" as CourseId);
+      engine.applyBrightspaceSync({
+        ...other,
+        assessments: [],
+        ...(mode === "incomplete"
+          ? {}
+          : { completeEnrollmentOrgIds: mode === "filtered" ? ["other", "reused"] : ["other"] }),
+      });
+      if (mode === "dropped") {
+        const archive = engine.listArchivedTerms()[0];
+        expect(archive?.label).toBe("Fall 2026 (dropped)");
+        expect(
+          engine.getArchivedPage({ termId: archive!.id, materialId, pageNumber: 1 }),
+        ).toMatchObject({ text: "Saved worksheet", annotations: [{ quote: "Saved" }] });
+        expect(engine.getArchivedStudy(archive!.id).flashcards).toHaveLength(1);
+        expect(engine.listMaterials()).toEqual([]);
+        expect(engine.listFlashcards()).toEqual([]);
+        expect(engine.getSemester().tasks).toEqual([]);
+      } else {
+        expect(engine.getSemester().courses.map((c) => c.id)).toContain(id);
+        expect(engine.listArchivedTerms()).toEqual([]);
+      }
+    } finally {
+      engine.close();
+    }
+  },
+);
+
+it("leaves courses alone when the enrollment feed selects none", () => {
+  const engine = new SqliteEngine(makeTempDir());
+  try {
+    engine.applyBrightspaceSync(feed("Fall 2026"));
+    for (const completeEnrollmentOrgIds of [[], ["orientation"]])
+      engine.applyBrightspaceSync({
+        ...feed("Fall 2026"),
+        courses: [],
+        assessments: [],
+        completeEnrollmentOrgIds,
+      });
+    expect(engine.getSemester().courses).toHaveLength(1);
+    expect(engine.getSemester().assessments).toHaveLength(1);
+  } finally {
+    engine.close();
+  }
+});
+
+it.each(["added item", "outline"])(
+  "archives a dropped course when the only work in it is an %s",
+  (work) => {
+    const engine = new SqliteEngine(makeTempDir());
+    const base = feed("Fall 2026");
+    const syllabus = {
+      materialId,
+      contentHash: hash,
+      consolidatedAt: timestamp,
+      schemaVersion: 1 as const,
+      facts: [],
+    };
+    try {
+      engine.applyBrightspaceSync(
+        work === "outline" ? { ...base, courses: [{ ...base.courses[0]!, syllabus }] } : base,
+      );
+      if (work === "added item")
+        engine.createAssessment({
+          courseId: id,
+          title: "Reading group",
+          kind: "Assignment",
+          weight: null,
+        });
+      engine.applyBrightspaceSync({
+        ...feed("Fall 2026", "Other", "course_bs_other" as CourseId),
+        assessments: [],
+        completeEnrollmentOrgIds: ["other"],
+      });
+      expect(engine.listArchivedTerms().map((t) => t.label)).toEqual(["Fall 2026 (dropped)"]);
+    } finally {
+      engine.close();
+    }
+  },
+);
+
+it("keeps an item live when its old lab shell is dropped after the item moved to the lecture", () => {
+  const engine = new SqliteEngine(makeTempDir());
+  const lecture = "course_bs_lecture" as CourseId;
+  try {
+    engine.applyBrightspaceSync(feed("Fall 2026"));
+    engine.applyBrightspaceSync(feed("Fall 2026", "Lecture", lecture));
+    engine.updateAssessment({ id: assessmentId, notes: "Bring goggles" });
+    engine.applyBrightspaceSync({
+      ...feed("Fall 2026", "Lecture", lecture),
+      completeEnrollmentOrgIds: ["lecture"],
+    });
+    expect(engine.getSemester().assessments).toMatchObject([
+      { courseId: lecture, notes: "Bring goggles" },
+    ]);
+  } finally {
+    engine.close();
+  }
+});
+
+it.each([false, true])("retains manual due and live category on resync (retired %s)", (retired) => {
+  const engine = new SqliteEngine(makeTempDir());
+  try {
+    const input = feed("Fall 2026");
+    const categoryId = "cat_manual" as import("@hayzen/contracts").CategoryId;
+    const category = {
+      id: categoryId,
+      name: "Work",
+      weight: 25,
+      dropLowest: 0,
+      itemWeighting: "weighted" as const,
+    };
+    const courses = [{ ...input.courses[0]!, grading: { categories: [category] } }];
+    const original = input.assessments[0]!;
+    const { due, ...undated } = original;
+    const fresh = { ...undated, id: retired ? ("asmt_bs_survivor" as AssessmentId) : assessmentId };
+    engine.applyBrightspaceSync({
+      ...input,
+      courses,
+      assessments: [{ ...original, categoryId, categoryWeight: 20 }, ...(retired ? [fresh] : [])],
+    });
+    const next = {
+      ...input,
+      courses,
+      assessments: [fresh],
+      retiredAssessments: retired ? [{ id: assessmentId, into: fresh.id }] : [],
+    };
+    engine.applyBrightspaceSync(next);
+    expect(engine.getSemester().assessments[0]).toMatchObject({
+      due,
+      categoryId,
+      categoryWeight: 20,
+    });
+    engine.applyBrightspaceSync({
+      ...next,
+      courses: [{ ...courses[0]!, grading: { categories: [] } }],
+    });
+    expect(engine.getSemester().assessments[0]?.categoryId).toBeUndefined();
+    expect(engine.getSemester().assessments[0]?.categoryWeight).toBeUndefined();
+  } finally {
+    engine.close();
+  }
+});
+
+const sis = {
+  universityId: synthetic.universityId,
+  meetings: [],
+  exams: [],
+  holds: [],
+  sources: [],
+  transcript: [],
+  syncedAt: timestamp,
+};
+
+it("merges partial profile pages and clears explicitly empty windows", () => {
+  const engine = new SqliteEngine(makeTempDir());
+  try {
+    const registrationWindows = [{ from: "2026-03-01", beginTime: "10:00" }];
+    engine.applySisSync({ ...sis, profile: { major: "Computing", registrationWindows } });
+    engine.applySisSync({ ...sis, profile: { level: "Undergraduate" } });
+    expect(engine.getSemester().profile).toMatchObject({
+      major: "Computing",
+      level: "Undergraduate",
+      registrationWindows,
+    });
+    engine.applySisSync({ ...sis, profile: { registrationWindows: [] } });
+    expect(engine.getSemester().profile).toMatchObject({
+      major: "Computing",
+      registrationWindows: [],
+    });
+  } finally {
+    engine.close();
+  }
+});
+
+it("keeps an instructor already set on the course", () => {
+  const engine = new SqliteEngine(makeTempDir());
+  try {
+    const data = feed("Fall 2026");
+    engine.applyBrightspaceSync({
+      ...data,
+      courses: [{ ...data.courses[0]!, instructor: "Manual instructor" }],
+    });
+    engine.applySisSync({
+      ...sis,
+      meetings: [{ ...synthetic.meetings[0]!, courseId: id, instructor: "Schedule instructor" }],
+    });
+    expect(engine.getSemester().courses[0]?.instructor).toBe("Manual instructor");
+  } finally {
+    engine.close();
+  }
+});
+
+it.each([true, false])(
+  "moves notes and cards with a material (replace pages %s)",
+  (replacePages) => {
+    const dir = makeTempDir();
+    const engine = new SqliteEngine(dir);
+    try {
+      engine.applyBrightspaceSync(feed("Fall 2026"));
+      const pages = [{ pageNumber: 1, textContent: "Practice" }];
+      engine.upsertMaterial(notebook, pages);
+      engine.upsertAnnotation({ materialId, pageNumber: 1, kind: "highlight", quote: "Practice" });
+      engine.createFlashcards([{ materialId, courseId: id, front: "Review", back: "Answer" }]);
+      const { courseId: _old, ...unfiled } = notebook;
+      for (const courseId of ["course_bs_synth" as CourseId, undefined]) {
+        engine.upsertMaterial(
+          { ...unfiled, ...(courseId ? { courseId } : {}) },
+          replacePages ? pages : undefined,
+        );
+        const db = new DatabaseSync(join(dir, "hayzen.db"), { readOnly: true });
+        try {
+          for (const table of ["annotations", "flashcards"]) {
+            const row = db
+              .prepare(`SELECT course_id,json FROM ${table} WHERE material_id=?`)
+              .get(materialId)!;
+            expect(row.course_id).toBe(courseId ?? null);
+            expect(JSON.parse(String(row.json)).courseId).toBe(courseId);
+          }
+        } finally {
+          db.close();
+        }
+      }
+      engine.applyBrightspaceSync(feed("Winter 2027"));
+      expect(engine.listFlashcards()).toHaveLength(1);
+      expect(engine.listAnnotations({ materialId })).toHaveLength(1);
+    } finally {
+      engine.close();
+    }
+  },
+);
+
+it("commits only the owning season and archives Fall on January 1", () => {
+  const engine = new SqliteEngine(makeTempDir());
+  try {
+    const shells = ["Fall 2026", "Winter 2027", "2026-2027"].map((term, i) => ({
+      orgId: String(i),
+      term,
+      name: term,
+      code: "BIO " + (1000 + i),
+      canAccess: true,
+    }));
+    for (const day of [
+      "2026-12-15",
+      "2026-12-22",
+      "2026-12-31",
+      "2027-01-01",
+      "2027-01-05",
+      "2027-01-19",
+    ]) {
+      const now = new Date(day + "T12:00Z");
+      const selected = selectCurrentTermCourses(shells, { now });
+      const input = feed(selected[0]!.term);
+      const courses = selected.map((s) => ({
+        ...input.courses[0]!,
+        id: ("course_bs_" + s.orgId) as CourseId,
+        code: s.code,
+        term: s.term,
+      }));
+      engine.applyBrightspaceSync({
+        ...input,
+        courses,
+        assessments: [],
+        syncedAt: now.toISOString(),
+      });
+      expect(engine.listArchivedTerms().map((t) => t.label)).toEqual(
+        day.startsWith("2027") ? ["Fall 2026"] : [],
+      );
+      expect(
+        engine
+          .getSemester()
+          .courses.map((c) => c.term)
+          .sort(),
+      ).toEqual(["2026-2027", day.startsWith("2027") ? "Winter 2027" : "Fall 2026"]);
+    }
+  } finally {
+    engine.close();
+  }
 });

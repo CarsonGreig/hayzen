@@ -161,6 +161,8 @@ export interface ProposeChangeInput {
 }
 
 export interface SemesterStore {
+  runSync<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T>;
+  abortSyncs(): void;
   readonly getOrigin: () => Promise<SemesterOrigin>;
   readonly getSemester: () => Promise<SemesterView>;
   readonly listArchivedTerms: () => Promise<RpcOutput<"terms.list">>;
@@ -238,6 +240,7 @@ export interface SemesterStore {
   readonly applyBrightspaceSync: (payload: {
     universityId: UniversityId;
     lmsDriver?: "canvas_lms" | "moodle_lms";
+    completeEnrollmentOrgIds?: readonly string[];
     courses: ReadonlyArray<Course>;
     assessments: ReadonlyArray<Assessment>;
     announcements?: ReadonlyArray<Announcement> | undefined;
@@ -258,7 +261,7 @@ export interface SemesterStore {
     holds: ReadonlyArray<StudentHold>;
     /** When false, preserves existing holds (e.g. holds fetch failed or expired mid-sync). Defaults to true. */
     holdsSynced?: boolean | undefined;
-    profile?: StudentProfile | undefined;
+    profile?: Partial<StudentProfile> | undefined;
     sources: ReadonlyArray<Source>;
     termLabel?: string | undefined;
     syncedAt: string;

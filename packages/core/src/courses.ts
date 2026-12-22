@@ -256,7 +256,7 @@ export function parseAcademicTerm(text: string): ParsedAcademicTerm | null {
 
   // 2. Explicit season + year (English / French)
   const seasonFirst = text.match(
-    /\b(Fall|Autumn|Automne|Winter|Hiver|Spring|Printemps|Summer|Été|Ete)\s+(?:Term\s+|Semester\s+)?(20\d{2})\b/i,
+    /(?<![\p{L}\p{N}])(Fall|Autumn|Automne|Winter|Hiver|Spring|Printemps|Summer|Été|Ete)\s+(?:Term\s+|Semester\s+)?(20\d{2})(?![\p{L}\p{N}])/iu,
   );
   if (seasonFirst) {
     const season = SEASON_WORD_MAP[seasonFirst[1]!.toLowerCase()];
@@ -268,7 +268,7 @@ export function parseAcademicTerm(text: string): ParsedAcademicTerm | null {
 
   // 3. Reversed year + season ("2026 Fall", "2026-Winter")
   const yearFirst = text.match(
-    /\b(20\d{2})[\s_-]+(Fall|Autumn|Automne|Winter|Hiver|Spring|Printemps|Summer|Été|Ete)\b/i,
+    /(?<![\p{L}\p{N}])(20\d{2})[\s_-]+(Fall|Autumn|Automne|Winter|Hiver|Spring|Printemps|Summer|Été|Ete)(?![\p{L}\p{N}])/iu,
   );
   if (yearFirst) {
     const year = Number(yearFirst[1]);
@@ -362,6 +362,7 @@ export function classifyTermRelativeToDate(
   term: ParsedAcademicTerm,
   now: Date,
   tz = DEFAULT_TIMEZONE,
+  buffered = true,
 ): "current" | "past" | "future" {
   const today = getLocalParts(now, tz).date;
   let startDate: string;
@@ -369,7 +370,7 @@ export function classifyTermRelativeToDate(
 
   switch (term.season) {
     case "fall":
-      startDate = `${term.year}-08-15`;
+      startDate = `${term.year}-09-01`;
       endDate = `${term.year}-12-31`;
       break;
     case "winter":
@@ -386,7 +387,7 @@ export function classifyTermRelativeToDate(
       endDate = `${term.year}-08-31`;
       break;
     case "full_year":
-      startDate = `${term.year}-08-15`;
+      startDate = `${term.year}-09-01`;
       endDate = `${term.endYear ?? term.year + 1}-04-30`;
       break;
   }
@@ -394,8 +395,8 @@ export function classifyTermRelativeToDate(
   const daysUntilStart = diffCalendarDays(today, startDate);
   const daysUntilEnd = diffCalendarDays(today, endDate);
 
-  if (daysUntilStart > PRE_TERM_BUFFER_DAYS) return "future";
-  if (daysUntilEnd < -POST_TERM_BUFFER_DAYS) return "past";
+  if (daysUntilStart > (buffered ? PRE_TERM_BUFFER_DAYS : 0)) return "future";
+  if (daysUntilEnd < -(buffered ? POST_TERM_BUFFER_DAYS : 0)) return "past";
   return "current";
 }
 
@@ -467,7 +468,7 @@ export function pickCurrentSemesterOrgUnit(
       const term = parseAcademicTerm(`${s.name} ${s.code ?? ""}`);
       const win = classifyDateWindow(s.startDate, s.endDate, now, term);
       const termRel = term ? classifyTermRelativeToDate(term, now, tz) : null;
-      let score = 0;
+      let score = term && classifyTermRelativeToDate(term, now, tz, false) === "current" ? 300 : 0;
       if (win === "current") score += 100;
       else if (win === "past" || win === "future" || win === "evergreen") score -= 100;
       if (termRel === "current") score += 60;
@@ -534,7 +535,10 @@ export function extractRegisteredCourseCodes(input: {
   const tz = input.tz ?? DEFAULT_TIMEZONE;
   const today = getLocalParts(now, tz).date;
 
+  const month = Number(today.slice(5, 7));
+  const termStart = today.slice(0, 5) + (month < 5 ? "01-01" : month < 9 ? "05-01" : "09-01");
   const dateRangeOverlapsNow = (startDate?: string, endDate?: string): boolean => {
+    if (endDate && endDate < termStart) return false;
     if (!startDate && !endDate) return true;
     if (startDate && diffCalendarDays(today, startDate) > PRE_TERM_BUFFER_DAYS + 14) return false;
     // Allow up to 35 days after last day of classes for final exam period
@@ -546,7 +550,7 @@ export function extractRegisteredCourseCodes(input: {
     for (const c of input.detailCourses) {
       if (/drop|withdraw|cancel/i.test(c.status)) continue;
       const term = parseAcademicTerm(c.termLabel);
-      if (term && classifyTermRelativeToDate(term, now, tz) !== "current") continue;
+      if (term && classifyTermRelativeToDate(term, now, tz, false) !== "current") continue;
       const norm = normalizeCourseCode(c.courseCode);
       if (norm) codes.add(norm);
     }
@@ -571,7 +575,7 @@ export function extractRegisteredCourseCodes(input: {
     for (const ex of input.exams) {
       // Exam within ~120 days of today belongs to the active term
       const delta = diffCalendarDays(today, ex.date);
-      if (delta >= -21 && delta <= 125) {
+      if (ex.date >= termStart && delta >= -21 && delta <= 125) {
         const norm = normalizeCourseCode(ex.courseCode);
         if (norm) codes.add(norm);
       }
@@ -723,38 +727,43 @@ export function selectCurrentTermCourses<T extends EnrollmentCandidate>(
     return win === "current" || termRel === "current";
   };
 
-  // 2. If authoritative Banner SIS registered codes exist and match eligible offerings, prefer them
-  let pool: T[];
-  if (registeredSet.size > 0) {
-    const matchedRegistered = eligible.filter(
-      (e) =>
-        registeredSet.has(getEnrollmentNormalizedCode(e)) &&
-        !isExplicitlyPastOrFuture(e) &&
-        isLikelyAcademicCourse(e),
+  const semesterTerms = new Map(
+    options.semesters?.map((s) => [s.orgId, parseAcademicTerm(s.name + " " + (s.code ?? ""))]),
+  );
+  const termOf = (e: T) => getEnrollmentTerm(e) ?? semesterTerms.get(e.semesterId ?? "");
+  const academic = eligible.filter(isLikelyAcademicCourse);
+  const strict = academic.filter((e) => {
+    const term = termOf(e);
+    return (
+      term &&
+      classifyTermRelativeToDate(term, now, tz, false) === "current" &&
+      !["evergreen", "past", "future"].includes(
+        classifyDateWindow(e.startDate, e.endDate, now, term),
+      )
     );
-    if (matchedRegistered.length > 0) {
-      pool = matchedRegistered;
-    } else {
-      pool = [];
-    }
-  } else {
-    pool = [];
-  }
+  });
+  const hasSeason = strict.some((e) => termOf(e)?.season !== "full_year");
+  const inSession = new Set(strict);
+  const candidates = hasSeason ? academic.filter((e) => !termOf(e) || inSession.has(e)) : academic;
+  let pool = candidates.filter(
+    (e) => registeredSet.has(getEnrollmentNormalizedCode(e)) && !isExplicitlyPastOrFuture(e),
+  );
 
-  // 3. Brightspace-only path (or fallback when Banner has no matching active offerings)
-  if (pool.length === 0) {
-    const academic = eligible.filter((e) => isLikelyAcademicCourse(e));
-    const currentExplicit = academic.filter((e) => isExplicitlyCurrent(e));
+  // An annual registration alone cannot identify the incoming season for rollover.
+  if (!pool.length || (hasSeason && pool.every((e) => termOf(e)?.season === "full_year"))) {
+    const currentExplicit = candidates.filter((e) => isExplicitlyCurrent(e));
 
     if (currentExplicit.length > 0) {
       pool = currentExplicit;
     } else {
       // No enrollment had explicit dates or term labels matching `now`.
       // Exclude anything explicitly past/future/evergreen; keep undated academic courses only if none had temporal metadata.
-      const nonExpired = academic.filter((e) => !isExplicitlyPastOrFuture(e));
+      const nonExpired = candidates.filter((e) => !isExplicitlyPastOrFuture(e));
       pool = nonExpired;
     }
   }
+
+  pool.push(...strict.filter((e) => termOf(e)?.season === "full_year" && !pool.includes(e)));
 
   // 4. Deduplicate retakes / duplicate shells by normalized course code (keep best current-term offering)
   const sorted = [...pool].sort((a, b) =>
@@ -828,6 +837,15 @@ export function selectCurrentTermCourseGroups<T extends EnrollmentCandidate>(
 
     const code = getEnrollmentNormalizedCode(e);
     const parent = code ? primaryByCode.get(code) : undefined;
+    const parentTerm = parent && getEnrollmentTerm(parent.primary);
+    if (
+      term &&
+      parentTerm &&
+      term.season !== "full_year" &&
+      parentTerm.season !== "full_year" &&
+      term.label !== parentTerm.label
+    )
+      continue;
     if (parent && !parent.companions.some((c) => c.orgId === e.orgId)) {
       parent.companions.push(e);
     }
