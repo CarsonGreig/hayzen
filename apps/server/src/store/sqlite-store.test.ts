@@ -1,6 +1,10 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
+import type { AssessmentId, Course, CourseId, MaterialId } from "@hayzen/contracts";
+import { SqliteEngine } from "../db/sqlite-engine.js";
+import { toStoreError } from "../db/sqlite-errors.js";
 import { cleanupTempDirs, makeTempDir } from "../test-support.js";
 import { createSqliteSemesterStore } from "./sqlite-store.js";
 
@@ -41,6 +45,76 @@ parentPort.on("message", (msg) => {
       await expect(store.getOrigin()).resolves.toBe("demo");
     } finally {
       await store.close();
+    }
+  });
+
+  it("reports a worker crash as Unavailable, so a companion keeps the stroke it was saving", async () => {
+    const dir = makeTempDir();
+    const workerPath = join(dir, "crashing-worker.cjs");
+    writeFileSync(
+      workerPath,
+      `
+const { parentPort } = require("node:worker_threads");
+parentPort.on("message", () => {
+  throw new Error("boom");
+});
+`,
+    );
+    const store = createSqliteSemesterStore({ dataDir: dir, workerScriptPath: workerPath });
+    try {
+      await expect(
+        store.upsertAnnotation({ materialId: "mat_a" as MaterialId, pageNumber: 1, kind: "ink" }),
+      ).rejects.toMatchObject({ code: "Unavailable" });
+    } finally {
+      await store.close().catch(() => undefined);
+    }
+  });
+
+  it("reports a locked database as Unavailable, so the write can be retried", async () => {
+    const dir = makeTempDir();
+    const store = createSqliteSemesterStore({ dataDir: dir });
+    const ink = { materialId: "mat_demo_bplustree" as MaterialId, pageNumber: 1, kind: "ink" };
+    const save = () => store.upsertAnnotation(ink as Parameters<typeof store.upsertAnnotation>[0]);
+    await save();
+    const other = new DatabaseSync(join(dir, "demo.db"));
+    try {
+      other.exec("BEGIN IMMEDIATE;");
+      await expect(save()).rejects.toMatchObject({ code: "Unavailable" });
+      other.exec("ROLLBACK;");
+      await expect(save()).resolves.toMatchObject({ annotation: { kind: "ink" } });
+    } finally {
+      other.close();
+      await store.close();
+    }
+  }, 15_000);
+
+  it("names a full disk as the cause and saves again once there is room", () => {
+    const engine = new SqliteEngine(makeTempDir());
+    engine.getSemester();
+    const db = (engine as unknown as { activeDb: DatabaseSync }).activeDb;
+    const save = () =>
+      engine.upsertAnnotation({
+        materialId: "mat_demo_bplustree" as MaterialId,
+        pageNumber: 1,
+        kind: "note",
+        comment: "x".repeat(4000),
+      });
+    try {
+      db.exec("PRAGMA max_page_count = 1;");
+      let failure: unknown;
+      try {
+        for (let i = 0; i < 200; i++) save();
+      } catch (err) {
+        failure = toStoreError(err);
+      }
+      expect(failure).toMatchObject({
+        code: "Unavailable",
+        message: expect.stringContaining("disk is full"),
+      });
+      db.exec("PRAGMA max_page_count = 100000;");
+      expect(save().annotation.kind).toBe("note");
+    } finally {
+      engine.close();
     }
   });
 
@@ -185,6 +259,179 @@ describe("Assessment change conflicts", () => {
       await store.undoChange(second.id);
       await store.undoChange(first.id);
       expect(await weightNow()).toBe(7);
+    } finally {
+      await store.close();
+    }
+  });
+});
+
+describe("Undoing an approved score", () => {
+  it("keeps an excusal the student made after approving it", async () => {
+    const store = createSqliteSemesterStore({ dataDir: makeTempDir() });
+    try {
+      const course = (await store.getSemester()).courses[0]!;
+      const { id, title } = await store.createAssessment({
+        courseId: course.id,
+        title: "Lab report",
+        kind: "Assignment",
+        weight: 5,
+      });
+      const now = async () => (await store.getSemester()).assessments.find((a) => a.id === id);
+      const change = await store.proposeChange({
+        entityType: "assessment",
+        entityId: id,
+        entityTitle: title,
+        field: "score",
+        oldValue: null,
+        newValue: 80,
+        oldDisplay: "Not set",
+        newDisplay: "80%",
+        reason: "Student said so",
+        proposedBy: "ai_assistant",
+        sourceIds: [],
+      });
+      await store.approveChange(change.id);
+      expect(await now()).toMatchObject({ score: 80, state: "graded" });
+      await store.updateAssessment({ id, state: "excused" });
+      await store.undoChange(change.id);
+      expect(await now()).toMatchObject({ score: null, state: "excused" });
+    } finally {
+      await store.close();
+    }
+  });
+});
+
+describe("LMS due date proposals", () => {
+  const due = (date: string) => ({ date, tz: "America/Toronto", dateOnly: true });
+
+  /** Syncs one Canvas item with the given date, proposing a change the way the connectors do. */
+  async function lms() {
+    const store = createSqliteSemesterStore({ dataDir: makeTempDir() });
+    const course: Course = {
+      id: "course_canvas_1" as CourseId,
+      code: "HIST 1001",
+      name: "History",
+      color: "moss",
+      universityId: "carleton",
+      term: "Fall 2026",
+    };
+    const id = "asmt_canvas_1" as AssessmentId;
+    const stored = async () => (await store.getSemester()).assessments.find((a) => a.id === id);
+    const sync = async (date: string) => {
+      const old = (await stored())?.due;
+      const moved = old !== undefined && old.date !== date;
+      return store.applyBrightspaceSync({
+        universityId: "carleton",
+        lmsDriver: "canvas_lms",
+        courses: [course],
+        assessments: [
+          {
+            id,
+            courseId: course.id,
+            title: "Essay",
+            kind: "Assignment",
+            due: moved ? old : due(date),
+            weight: null,
+            score: null,
+            state: "upcoming",
+            sourceIds: [],
+          },
+        ],
+        sources: [],
+        proposedChanges: moved
+          ? [
+              {
+                courseId: course.id,
+                entityType: "assessment",
+                entityId: id,
+                entityTitle: "Essay",
+                field: "due",
+                oldValue: old,
+                newValue: due(date),
+                oldDisplay: old.date ?? "",
+                newDisplay: date,
+                reason: "Canvas published a new due date.",
+                proposedBy: "canvas_sync",
+                sourceIds: [],
+              },
+            ]
+          : [],
+        syncedAt: new Date().toISOString(),
+      });
+    };
+    const pending = async () =>
+      (await store.getSemester()).changes.filter((c) => c.status === "pending");
+    const dates = async () => (await pending()).map((c) => c.newDisplay);
+    return { store, id, sync, stored, pending, dates };
+  }
+
+  it("proposes a dismissed date again once the school has moved to another date and back", async () => {
+    const { store, sync, pending, dates } = await lms();
+    try {
+      await sync("2026-11-10");
+      await sync("2026-11-12");
+      await store.dismissChange((await pending())[0]!.id);
+      await sync("2026-11-12");
+      expect(await dates()).toEqual([]);
+
+      await sync("2026-11-14");
+      await store.approveChange((await pending())[0]!.id);
+      await sync("2026-11-12");
+      expect(await dates()).toEqual(["2026-11-12"]);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("replaces a pending date when the school moves it again, and withdraws it when it moves back", async () => {
+    const { store, sync, dates } = await lms();
+    try {
+      await sync("2026-11-10");
+      await sync("2026-11-12");
+      await sync("2026-11-14");
+      expect(await dates()).toEqual(["2026-11-14"]);
+      await sync("2026-11-10");
+      expect(await dates()).toEqual([]);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("keeps the school's date approvable after the student edits the date themselves", async () => {
+    const { store, id, sync, stored, pending } = await lms();
+    try {
+      await sync("2026-11-10");
+      await sync("2026-11-12");
+      await store.updateAssessment({ id, due: due("2026-11-20") });
+      await sync("2026-11-12");
+      await store.approveChange((await pending())[0]!.id);
+      expect((await stored())?.due?.date).toBe("2026-11-12");
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("leaves an assistant's pending date alone and doesn't repeat the school's beside it", async () => {
+    const { store, id, sync, stored, dates } = await lms();
+    try {
+      await sync("2026-11-10");
+      await sync("2026-11-12");
+      await store.proposeChange({
+        entityType: "assessment",
+        entityId: id,
+        entityTitle: "Essay",
+        field: "due",
+        oldValue: (await stored())!.due,
+        newValue: due("2026-11-18"),
+        oldDisplay: "2026-11-10",
+        newDisplay: "2026-11-18",
+        reason: "Extension",
+        proposedBy: "ai_assistant",
+        sourceIds: [],
+      });
+      await sync("2026-11-12");
+      await sync("2026-11-12");
+      expect((await dates()).sort()).toEqual(["2026-11-12", "2026-11-18"]);
     } finally {
       await store.close();
     }

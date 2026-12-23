@@ -1208,9 +1208,13 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
           sendFrame(ws, { type: "response", id: frame.id, ok: true, result: { subscribed: true } });
           if (sinceSeq !== undefined) {
             try {
-              const catchup = await deps.store.listAnnotationOps(sinceSeq, matFilter as never);
+              // One read returns a bounded number of ops, so a long absence takes several.
+              for (let caughtUp = false; !caughtUp && !cancelled;) {
+                const missed = await deps.store.listAnnotationOps(lastSentSeq, matFilter as never);
+                for (const op of missed) emitOp(op);
+                caughtUp = missed.length === 0;
+              }
               if (!cancelled) {
-                for (const op of catchup) emitOp(op);
                 buffered.sort((a, b) => a.seq - b.seq);
                 for (const op of buffered) emitOp(op);
                 buffered.length = 0;
@@ -1236,7 +1240,8 @@ export async function startRpcServer(deps: RpcServerDeps): Promise<StartedRpcSer
               browser: principal.kind === "desktop",
             });
             for await (const event of stream) {
-              if (ac.signal.aborted) break;
+              // After an abort the turn still saves its partial answer, so let it run to the end.
+              if (ac.signal.aborted) continue;
               if (principal.kind === "device" && !event.threadId.startsWith("thr_unsaved_")) {
                 const own = deviceThreads.get(principal.device.deviceId) ?? new Set<string>();
                 own.add(event.threadId);
@@ -1600,6 +1605,7 @@ async function dispatchUnary(
       };
     case "data.wipeAll": {
       store.abortSyncs();
+      ai.close?.();
       void ctx.cancelPrefetch();
       // Sign out of every connected/configured university too: wiping data must not leave a saved session behind.
       const [{ universityId }, semester] = await Promise.all([
@@ -1721,7 +1727,9 @@ async function dispatchUnary(
     case "materials.delete": {
       const existing = await store.getMaterial(input.id as never);
       const deleted = await store.deleteMaterial(input.id as never);
-      if (deleted && existing?.sha256 && ctx.deps.dataDir) {
+      // Demo and real files share one blob folder, and only the active workspace can be checked here.
+      const real = (await store.getOrigin()) === "real";
+      if (deleted && real && existing?.sha256 && ctx.deps.dataDir) {
         const stillReferenced = await store.getMaterialBySha256(existing.sha256);
         if (!stillReferenced && !(await store.archivedBlobReference(existing.sha256))) {
           const blobPath = resolveBlobPath(ctx.deps.dataDir, existing.sha256);

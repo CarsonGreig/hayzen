@@ -1,8 +1,17 @@
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
+import { MockLanguageModelV2, simulateReadableStream } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AnnotationOp, CourseId, CourseMaterial, MaterialId } from "@hayzen/contracts";
+import type {
+  AnnotationOp,
+  ChatEvent,
+  CourseId,
+  CourseMaterial,
+  MaterialId,
+} from "@hayzen/contracts";
 import type { BrightspaceService } from "../brightspace/sync.js";
+import { createAiService } from "../ai/service.js";
+import { resolveBlobPath } from "../materials/blob-store.js";
 import { pageTreeFixture } from "../materials/pdf-fixture.test-support.js";
 import type { BrightspaceBridge } from "../interfaces.js";
 import { createDevFileSecretStore } from "../secrets/file-secret-store.js";
@@ -13,6 +22,7 @@ import {
   makeTempDir,
   startTestServer,
   stubAi,
+  type RpcTestClient,
 } from "../test-support.js";
 import { createBrightspaceService } from "../brightspace/sync.js";
 import { createPairingService } from "../sync/pairing.js";
@@ -21,6 +31,84 @@ import { startRpcServer } from "./ws-server.js";
 afterEach(() => {
   cleanupTempDirs();
 });
+
+interface ScriptedStep {
+  readonly text?: ReadonlyArray<string>;
+  readonly tool?: string;
+  readonly input?: unknown;
+}
+
+/** A server whose Ask runs the real AI service on a scripted model that streams slowly. */
+async function startChatServer(
+  script: (sourceId: string, assessmentId: string) => ReadonlyArray<ScriptedStep>,
+) {
+  const dir = makeTempDir("hayzen-chat-");
+  const store = createSqliteSemesterStore({ dataDir: dir });
+  const secrets = createDevFileSecretStore(dir);
+  const semester = await store.getSemester();
+  const steps = [...script(semester.sources[0]!.id, semester.assessments[0]!.id)];
+  const usage = { inputTokens: 1, outputTokens: 1, totalTokens: 2 };
+  const ai = createAiService({
+    store,
+    secrets,
+    modelFactory: async () =>
+      new MockLanguageModelV2({
+        doStream: async () => {
+          const { text = [], tool, input } = steps.shift()!;
+          return {
+            stream: simulateReadableStream({
+              chunkDelayInMs: text.length > 1 ? 50 : 0,
+              chunks: [
+                { type: "text-start" as const, id: "t1" },
+                ...text.map((delta) => ({ type: "text-delta" as const, id: "t1", delta })),
+                { type: "text-end" as const, id: "t1" },
+                ...(tool
+                  ? [
+                      {
+                        type: "tool-call" as const,
+                        toolCallId: `tc${steps.length}`,
+                        toolName: tool,
+                        input: JSON.stringify(input),
+                      },
+                    ]
+                  : []),
+                {
+                  type: "finish" as const,
+                  finishReason: tool ? ("tool-calls" as const) : ("stop" as const),
+                  usage,
+                },
+              ],
+            }),
+          };
+        },
+      }) as never,
+  });
+  await ai.saveProvider({ id: "anthropic", apiKey: "sk-test" });
+  const rpc = await startRpcServer({
+    version: "2.0.0-test",
+    dataDir: dir,
+    store,
+    secrets,
+    brightspace: createBrightspaceService({ store, bridge: null }),
+    bridge: null,
+    ai,
+  });
+  return {
+    store,
+    rpc,
+    async close() {
+      await rpc.close();
+      await store.close();
+    },
+  };
+}
+
+const waitForText = (client: RpcTestClient) =>
+  vi.waitFor(
+    () =>
+      expect(client.events.some((e) => (e.event as ChatEvent).type === "text-delta")).toBe(true),
+    { timeout: 10_000 },
+  );
 
 describe("loopback RPC frame handling", () => {
   it("answers NotFound for method names that only exist on Object.prototype", async () => {
@@ -225,6 +313,95 @@ describe("loopback RPC frame handling", () => {
     }
   });
 
+  it("saves the cited part of an answer when the connection drops mid-stream", async () => {
+    const { store, rpc, close } = await startChatServer((sourceId) => [
+      { tool: "get_source", input: { sourceId } },
+      { text: [`Friday [S:${sourceId}].`, ...Array.from({ length: 20 }, () => " And")] },
+    ]);
+    try {
+      const sourceId = (await store.getSemester()).sources[0]!.id;
+      const client = await connectRpc(rpc.wsUrl, rpc.token);
+      await client.call("chat.send", { prompt: "When is it due?" });
+      await waitForText(client);
+      client.ws.terminate();
+      const threadId = (await store.listThreads())[0]!.id;
+      await vi.waitFor(
+        async () =>
+          expect((await store.getThread(threadId))!.messages).toMatchObject([
+            { role: "user" },
+            { role: "assistant", stopped: true, verifiedSourceIds: [sourceId] },
+          ]),
+        { timeout: 3000 },
+      );
+    } finally {
+      await close();
+    }
+  });
+
+  it("stops a running chat on wipe, so it can't propose a change into the emptied workspace", async () => {
+    const { store, rpc, close } = await startChatServer((_sourceId, assessmentId) => [
+      { tool: "get_today", input: {} },
+      {
+        text: Array.from({ length: 10 }, () => "Looking "),
+        tool: "tool_call",
+        input: {
+          name: "propose_change",
+          arguments: { assessmentId, field: "notes", newNotes: "Bring notes", reason: "Asked" },
+        },
+      },
+      { text: ["Done."] },
+    ]);
+    try {
+      const client = await connectRpc(rpc.wsUrl, rpc.token);
+      await client.call("chat.send", { prompt: "Add a note to my assignment" });
+      await waitForText(client);
+      expect((await client.call("data.wipeAll", { confirm: "DELETE_MY_DATA" })).ok).toBe(true);
+      await vi.waitFor(
+        () =>
+          expect(
+            client.events.some((e) => /^(done|error)$/.test((e.event as ChatEvent).type)),
+          ).toBe(true),
+        { timeout: 3000 },
+      );
+      expect((await store.getSemester()).changes).toEqual([]);
+      client.close();
+    } finally {
+      await close();
+    }
+  });
+
+  it("doesn't leave a demo change in the real semester when the demo is cleared mid-answer", async () => {
+    const { store, rpc, close } = await startChatServer((_sourceId, assessmentId) => [
+      { tool: "get_today", input: {} },
+      {
+        text: Array.from({ length: 10 }, () => "Looking "),
+        tool: "tool_call",
+        input: {
+          name: "propose_change",
+          arguments: { assessmentId, field: "notes", newNotes: "Bring notes", reason: "Asked" },
+        },
+      },
+      { text: ["Done."] },
+    ]);
+    try {
+      const client = await connectRpc(rpc.wsUrl, rpc.token);
+      await client.call("chat.send", { prompt: "Add a note to my assignment" });
+      await waitForText(client);
+      expect((await client.call("demo.clear")).ok).toBe(true);
+      await vi.waitFor(
+        () =>
+          expect(
+            client.events.some((e) => /^(done|error)$/.test((e.event as ChatEvent).type)),
+          ).toBe(true),
+        { timeout: 10_000 },
+      );
+      expect(await store.getSemester()).toMatchObject({ origin: "real", changes: [] });
+      client.close();
+    } finally {
+      await close();
+    }
+  });
+
   it("delivers annotation catch-up and concurrent live ops in strict seq order without duplicates", async () => {
     const server = await startTestServer();
     const origList = server.store.listAnnotationOps.bind(server.store);
@@ -288,6 +465,61 @@ describe("loopback RPC frame handling", () => {
 
       const seqs = received.map((op) => op.seq);
       expect(seqs).toEqual([first.op.seq, second.op.seq]);
+    } finally {
+      client.close();
+      await server.close();
+    }
+  });
+
+  it("catches a device up on every op it missed, however many there are", async () => {
+    const server = await startTestServer();
+    const client = await connectRpc(server.rpc.wsUrl, server.rpc.token);
+    try {
+      const seqs: number[] = [];
+      for (let i = 0; i < 510; i++) {
+        const { op } = await server.store.upsertAnnotation({
+          materialId: "mat_demo_bplustree" as never,
+          pageNumber: 1,
+          kind: "note",
+          comment: `Note ${i}`,
+        });
+        seqs.push(op.seq);
+      }
+      await client.call("annotations.subscribe", { sinceSeq: seqs[0]! - 1 });
+      await vi.waitFor(() =>
+        expect(client.events.map((e) => (e.event as AnnotationOp).seq)).toEqual(seqs),
+      );
+    } finally {
+      client.close();
+      await server.close();
+    }
+  });
+
+  it("keeps a real file when the same file is deleted from the demo", async () => {
+    const server = await startTestServer();
+    const client = await connectRpc(server.rpc.wsUrl, server.rpc.token);
+    try {
+      const file = {
+        fileName: "notes.txt",
+        mimeType: "text/plain",
+        content: Buffer.from("lecture notes").toString("base64"),
+      };
+      const add = async () => {
+        const res = await client.call("materials.import", file);
+        return (res as { result: { id: string; sha256: string } }).result;
+      };
+      await client.call("demo.clear");
+      const real = await add();
+      await client.call("demo.load");
+      const demo = await add();
+      expect(demo.id).not.toBe(real.id);
+      expect(await client.call("materials.delete", { id: demo.id })).toMatchObject({
+        result: { deleted: true },
+      });
+      await client.call("demo.clear");
+      expect(resolveBlobPath(server.dir, real.sha256)).not.toBeNull();
+      await client.call("materials.delete", { id: real.id });
+      expect(resolveBlobPath(server.dir, real.sha256)).toBeNull();
     } finally {
       client.close();
       await server.close();
