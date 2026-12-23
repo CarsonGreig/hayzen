@@ -1243,10 +1243,204 @@ describe("truthful multi-platform sync & single-SSO connect", () => {
   }, 30_000);
 });
 
+describe("Brightspace companion lab shells", () => {
+  const LECTURE = 77001;
+  const LAB = 77002;
+  const day = 86_400_000;
+  const iso = (offset: number) => new Date(Date.now() + offset * day).toISOString();
+  const grade = (id: number, name: string, points: number) => ({
+    GradeObjectType: 1,
+    GradeObjectIdentifier: String(id),
+    GradeObjectName: name,
+    PointsNumerator: points,
+    PointsDenominator: 10,
+  });
+
+  async function syncShells(rows: Readonly<Record<string, unknown[]>>) {
+    const store = createSqliteSemesterStore({ dataDir: makeTempDir() });
+    const shell = (id: number, name: string) => ({
+      OrgUnit: { Id: id, Name: name, Code: String(id), Type: { Id: 3 } },
+      Access: { CanAccess: true, IsActive: true, StartDate: iso(-60), EndDate: iso(20) },
+    });
+    const ok = (data: unknown) => ({ status: 200, isJson: true, redirectedToSso: false, data });
+    const base = makeWorkingBrightspaceJsonHandler();
+    const bridge: BrightspaceBridge = {
+      openSignInWindow: async () => undefined,
+      checkSession: async () => true,
+      clearSession: async () => undefined,
+      fetchJson: async (uni, path) => {
+        if (path.includes("/enrollments/myenrollments/"))
+          return ok({
+            Items: [
+              shell(LECTURE, "SYSC2310A Intro to Digital Systems (LEC)"),
+              shell(LAB, "SYSC2310L4E Intro to Digital Systems"),
+            ],
+            PagingInfo: { Bookmark: null, HasMoreItems: false },
+          });
+        const hit = Object.entries(rows).find(([part]) => path.includes(part));
+        return hit ? ok(hit[1]) : base(uni, path);
+      },
+    };
+    try {
+      await createBrightspaceService({ store, bridge }).syncNow("carleton");
+      return (await store.getSemester()).assessments;
+    } finally {
+      await store.close();
+    }
+  }
+
+  it("takes the grade from the lab shell when the lecture shell lists the same lab ungraded", async () => {
+    const assessments = await syncShells({
+      [`/${LECTURE}/dropbox/folders/`]: [
+        { Id: 11, Name: "Lab 1", DueDate: iso(-30), Availability: { EndDate: iso(-29) } },
+      ],
+      [`/${LAB}/grades/values/myGradeValues/`]: [grade(1, "Lab 1", 9)],
+    });
+    expect(assessments).toHaveLength(1);
+    expect(assessments[0]).toMatchObject({ title: "Lab 1", state: "graded", score: 90 });
+  }, 30_000);
+
+  it("keeps two items of one lab shell whose titles clean to the same name", async () => {
+    const assessments = await syncShells({
+      [`/${LAB}/grades/values/myGradeValues/`]: [
+        grade(1, "Lab 1 Prelab Submission", 10),
+        grade(2, "Lab 1 Report Submission", 5),
+      ],
+    });
+    expect(assessments.map((a) => a.score).sort()).toEqual([100, 50]);
+  }, 30_000);
+});
+
+describe("Banner sync with failed or partial pages", () => {
+  const year = new Date().getFullYear();
+  const month = new Date().getMonth() + 1;
+  const current =
+    month <= 4
+      ? { code: `${year}10`, label: `Winter ${year}` }
+      : month <= 8
+        ? { code: `${year}20`, label: `Summer ${year}` }
+        : { code: `${year}30`, label: `Fall ${year}` };
+  /** Newest first, as Banner lists them: one fall term per past year. */
+  const gradeTerms = Array.from({ length: 8 }, (_, i) => ({
+    code: `${year - 1 - i}30`,
+    label: `Fall ${year - 1 - i}`,
+  }));
+  const termSelect = (terms: ReadonlyArray<{ code: string; label: string }>) =>
+    `<form action="/prod/bwcklibs.P_StoreTerm" method="post"><select name="term_in">${terms
+      .map((t) => `<option value="${t.code}">${t.label}</option>`)
+      .join("")}</select></form>`;
+  const timetable = `
+    <table class="datadisplaytable">
+      <caption class="captiontext">Intro to Digital Systems - SYSC 2310 - A</caption>
+      <tr><th class="ddlabel">CRN:</th><td class="dddefault">34476</td></tr>
+    </table>
+    <table class="datadisplaytable">
+      <caption class="captiontext">Scheduled Meeting Times</caption>
+      <tr><th>Type</th><th>Time</th><th>Days</th><th>Where</th><th>Date Range</th><th>Schedule Type</th><th>Instructors</th></tr>
+      <tr><td>Class</td><td>2:35 pm - 3:55 pm</td><td>TR</td><td>ME 3275</td><td>Jan 05, ${year} - Dec 08, ${year}</td><td>Lecture</td><td>TBA</td></tr>
+    </table>`;
+  /** One 0.5-credit course per term: A+ (12) in the oldest term, C (5) in every later one. */
+  const gradesPage = (termCode: string) => {
+    const oldest = termCode === gradeTerms.at(-1)!.code;
+    return `
+    <table class="datadisplaytable"><caption>Student Information</caption>
+      <tr><th>Academic Standing:</th><td>${termCode === gradeTerms[0]!.code ? "Academic Warning" : "Good Standing"}</td></tr>
+    </table>
+    <table class="datadisplaytable">
+      <tr><th>CRN</th><th>Subject</th><th>Course</th><th>Section</th><th>Course Title</th><th>Final Grade</th><th>Attempted</th><th>Earned</th><th>GPA Hours</th><th>Quality Points</th></tr>
+      <tr><td>1</td><td>SYNT</td><td>${termCode}</td><td>A</td><td>Synthetic Course</td><td>${oldest ? "A+" : "C"}</td><td>0.5</td><td>0.5</td><td>0.5</td><td>${oldest ? 6 : 2.5}</td></tr>
+    </table>`;
+  };
+
+  async function syncBanner(
+    failures: ReadonlyArray<(opts: PortalFetchOptions) => boolean> = [() => false],
+  ) {
+    const store = createSqliteSemesterStore({ dataDir: makeTempDir() });
+    let fails: (opts: PortalFetchOptions) => boolean = () => false;
+    const html = (opts: PortalFetchOptions): string => {
+      if (opts.path.includes("P_CrseSchdDetl")) return termSelect([current]);
+      if (opts.path.includes("P_StoreTerm")) return timetable;
+      if (opts.path.includes("P_ViewTermGrde")) return termSelect(gradeTerms);
+      if (opts.path.includes("P_ViewGrde"))
+        return gradesPage(new URLSearchParams(opts.body).get("term_in") ?? "");
+      return "<html><body></body></html>";
+    };
+    const bridge: BrightspaceBridge = {
+      openSignInWindow: async () => undefined,
+      checkSession: async () => true,
+      clearSession: async () => undefined,
+      fetchJson: makeWorkingBrightspaceJsonHandler(),
+      fetchPortalPage: async (_uni, opts) => ({
+        status: fails(opts) ? 500 : 200,
+        finalUrl: `${opts.expectedOrigin}${opts.path}`,
+        redirectedToSso: false,
+        html: fails(opts) ? "<html><body>Internal Server Error</body></html>" : html(opts),
+      }),
+    };
+    try {
+      const brightspace = createBrightspaceService({ store, bridge });
+      for (const failure of failures) {
+        fails = failure;
+        await syncUniversityAll({ store, bridge, brightspace, universityId: "carleton" });
+      }
+      const semester = await store.getSemester();
+      return {
+        semester,
+        banner: semester.connections.find((c) => c.provider === "banner_sis"),
+      };
+    } finally {
+      await store.close();
+    }
+  }
+
+  it("computes the cumulative GPA from every graded term, not only the six most recent", async () => {
+    const { semester, banner } = await syncBanner();
+    expect(banner?.state).toBe("connected");
+    // Seven Cs (5) and one A+ (12).
+    expect(semester.profile).toMatchObject({ cumulativeGpa: 5.88, totalEarnedCredits: 4 });
+    expect(semester.transcript).toHaveLength(8);
+  }, 30_000);
+
+  it("shows the newest term's academic standing", async () => {
+    const { semester } = await syncBanner();
+    expect(semester.profile?.academicStanding).toBe("Academic Warning");
+  }, 30_000);
+
+  it("never saves a GPA from a transcript with a term missing", async () => {
+    const oneTermFails = (opts: PortalFetchOptions) =>
+      opts.path.includes("P_ViewGrde") && Boolean(opts.body?.includes(gradeTerms[1]!.code));
+    const { semester, banner } = await syncBanner([oneTermFails]);
+    expect(banner).toMatchObject({ state: "error", error: expect.stringMatching(/HTTP 500/) });
+    expect(semester.profile?.cumulativeGpa).toBeUndefined();
+    expect(semester.transcript ?? []).toEqual([]);
+    expect(semester.meetings.length).toBeGreaterThan(0);
+  }, 30_000);
+
+  it("reports a failed timetable page as an error and keeps the last good timetable", async () => {
+    const { semester, banner } = await syncBanner([
+      () => false,
+      (opts) => opts.path.includes("P_StoreTerm"),
+    ]);
+    expect(banner).toMatchObject({ state: "error", error: expect.stringMatching(/HTTP 500/) });
+    expect(banner?.lastSuccessAt).toBeDefined();
+    expect(semester.meetings.length).toBeGreaterThan(0);
+  }, 30_000);
+
+  it("reports a failed exam schedule page as an error", async () => {
+    const { banner } = await syncBanner([(opts) => opts.path.includes("p_exam_list")]);
+    expect(banner).toMatchObject({ state: "error", error: expect.stringMatching(/HTTP 500/) });
+  }, 30_000);
+});
+
 describe("UIUC (Canvas + uAchieve under its own path) sync", () => {
   const AUDIT = "https://uachieve.apps.uillinois.edu";
 
-  async function syncUiuc(readLink: string, denied?: "every page" | "the audit") {
+  async function syncUiuc(
+    readLink: string,
+    denied?: "every page" | "the audit",
+    thenBlankAudit = false,
+  ) {
+    let blankAudit = false;
     const store = createSqliteSemesterStore({ dataDir: makeTempDir() });
     const calls: PortalFetchOptions[] = [];
     const bridge: BrightspaceBridge = {
@@ -1268,7 +1462,9 @@ describe("UIUC (Canvas + uAchieve under its own path) sync", () => {
           status: 200,
           html: isList
             ? `<table class="resultList"><tr><td><a href="${readLink}">View Audit</a></td></tr></table>`
-            : `<div class="requirement Status_OK rname_A"><div class="reqTitle">COMPOSITION I</div></div>
+            : blankAudit
+              ? "<html><body>Please try again later.</body></html>"
+              : `<div class="requirement Status_OK rname_A"><div class="reqTitle">COMPOSITION I</div></div>
                <div class="requirement Status_NO rname_B"><div class="reqTitle">ELECTIVES</div></div>`,
           finalUrl:
             denied === "every page" || (denied && !isList)
@@ -1283,6 +1479,10 @@ describe("UIUC (Canvas + uAchieve under its own path) sync", () => {
       if (denied) await brightspace.connect("uiuc");
       const connected = await store.getSemester();
       await syncUniversityAll({ store, bridge, brightspace, universityId: "uiuc" });
+      if (thenBlankAudit) {
+        blankAudit = true;
+        await syncUniversityAll({ store, bridge, brightspace, universityId: "uiuc" });
+      }
       return { calls, connected, semester: await store.getSemester() };
     } finally {
       await store.close();
@@ -1331,6 +1531,15 @@ describe("UIUC (Canvas + uAchieve under its own path) sync", () => {
       error: expect.stringMatching(/denied access/),
     });
     expect(semester.degreeAudit).toBeUndefined();
+  }, 30_000);
+
+  it("keeps the last good audit when the audit page comes back without requirements", async () => {
+    const { semester } = await syncUiuc("read.html?id=1", undefined, true);
+    expect(semester.connections.find((c) => c.provider === "uachieve_audit")).toMatchObject({
+      state: "error",
+      error: expect.stringMatching(/no requirements/),
+    });
+    expect(semester.degreeAudit?.requirements).toHaveLength(2);
   }, 30_000);
 
   it("refuses an audit link that leaves the audit host", async () => {

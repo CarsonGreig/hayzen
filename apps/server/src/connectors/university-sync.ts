@@ -321,6 +321,10 @@ export async function syncUniversityAll(deps: {
             emit({ platform: "banner_sis", phase: "error", message: msg, done: 0, total: 5 });
           } else {
             const sources: Source[] = [];
+            let pageError: string | undefined;
+            const notePageError = (page: string, status: number) => {
+              pageError ??= `${uni.portalName} returned HTTP ${status} for ${page}.`;
+            };
             const termOptions = parseBannerTermOptions(termPage.html);
             const rankedTerms = rankBannerTermOptions(termOptions, new Date());
             let activeTerm = rankedTerms[0];
@@ -378,6 +382,7 @@ export async function syncUniversityAll(deps: {
                   lastSchedDiag = `post=${termPostTarget} status=${schedRes.status} redirected=${schedRes.redirectedToSso} expired=${isBannerSessionExpired(schedRes.html)}`;
                   continue;
                 }
+                const postStatus = schedRes.status;
                 // If Banner used bwcklibs.P_StoreTerm and returned a meta-refresh to the schedule proc, follow it once.
                 const refreshTarget = parseBannerMetaRefresh(schedRes.html);
                 if (refreshTarget) {
@@ -423,7 +428,14 @@ export async function syncUniversityAll(deps: {
                     authority: "official",
                   });
                   break;
-                } else if (!lastSchedDiag) {
+                }
+                const failedStatus = postStatus !== 200 ? postStatus : schedRes.status;
+                if (failedStatus !== 200) {
+                  // An earlier term must not stand in for one that failed to load.
+                  notePageError("your timetable", failedStatus);
+                  break;
+                }
+                if (!lastSchedDiag) {
                   const info = inspectBannerPageStructure(schedRes.html);
                   lastSchedDiag = `post=${termPostTarget} status=${schedRes.status} title="${info.title}" tables=${info.tableCount} dd=${info.dataTableCount} mtgText=${info.hasMeetingTimesText} courses=${parsedCourses.length} termSelect=${info.hasTermSelect}`;
                 }
@@ -475,6 +487,9 @@ export async function syncUniversityAll(deps: {
                     }
                   }
                 }
+                if (exams.length === 0 && examRes.status !== 200) {
+                  notePageError("your exam schedule", examRes.status);
+                }
                 if (exams.length > 0) {
                   sources.push({
                     id: examSourceId,
@@ -496,10 +511,11 @@ export async function syncUniversityAll(deps: {
               }
             }
 
-            // Official Final Grades (up to 6 recent completed terms for CGPA & transcript)
+            // Official Final Grades (every graded term, since the CGPA is cumulative)
             let profileMerged: Partial<StudentProfile> = {};
             let bannerExpiredMidSync = false;
-            const transcript: TranscriptCourse[] = [];
+            let transcriptIncomplete = false;
+            let transcript: TranscriptCourse[] = [];
             const gradesTermProc = sis.gradesTermProc ?? "bwskogrd.P_ViewTermGrde";
             const gradesViewProc = sis.gradesViewProc ?? "bwskogrd.P_ViewGrde";
             emit({
@@ -513,7 +529,7 @@ export async function syncUniversityAll(deps: {
             if (gradesTermRes.redirectedToSso || isBannerSessionExpired(gradesTermRes.html)) {
               bannerExpiredMidSync = true;
             } else if (gradesTermRes.status === 200) {
-              const gradeTerms = parseBannerTermOptions(gradesTermRes.html).slice(0, 6);
+              const gradeTerms = parseBannerTermOptions(gradesTermRes.html);
               const cachedByTerm = new Map<string, TranscriptCourse[]>();
               if (semester.origin === "real") {
                 for (const c of semester.transcript ?? []) {
@@ -549,12 +565,19 @@ export async function syncUniversityAll(deps: {
                   bannerExpiredMidSync = true;
                   break;
                 }
-                if (grRes.status !== 200) continue;
+                if (grRes.status !== 200) {
+                  notePageError(`${gt.label} grades`, grRes.status);
+                  transcriptIncomplete = true;
+                  break;
+                }
                 const parsed = parseBannerFinalGrades(grRes.html, gt.code, gt.label);
-                profileMerged = { ...profileMerged, ...parsed.profile };
+                // Terms are read newest first, so an older term only fills what newer ones left out.
+                profileMerged = { ...parsed.profile, ...profileMerged };
                 transcript.push(...parsed.courses);
               }
-              if (transcript.length > 0 && !bannerExpiredMidSync) {
+              // A transcript with terms missing would give a wrong CGPA; keep the last full one instead.
+              if (transcriptIncomplete || bannerExpiredMidSync) transcript = [];
+              if (transcript.length > 0) {
                 const cgpa = computeCgpaSummary(transcript, universityId);
                 profileMerged = {
                   ...profileMerged,
@@ -573,6 +596,8 @@ export async function syncUniversityAll(deps: {
                   authority: "official",
                 });
               }
+            } else {
+              notePageError("your grades", gradesTermRes.status);
             }
 
             if (deps.signal?.aborted) {
@@ -659,6 +684,21 @@ export async function syncUniversityAll(deps: {
               if (bannerExpiredMidSync) {
                 // Keep what was read before the session expired, but never report the row as connected.
                 await markBannerExpired();
+              } else if (pageError) {
+                await deps.store.saveConnection(
+                  transitionConnection(prevSis, "banner_sis", universityId, {
+                    kind: "error",
+                    attemptAt: syncedAt,
+                    error: pageError,
+                  })!,
+                );
+                emit({
+                  platform: "banner_sis",
+                  phase: "error",
+                  message: pageError,
+                  done: 4,
+                  total: 5,
+                });
               } else {
                 emit({
                   platform: "banner_sis",
@@ -832,6 +872,12 @@ export async function syncUniversityAll(deps: {
                 const summary = parseUAchieveAuditHtml(readRes.html, auditSourceId);
                 if (deps.signal?.aborted)
                   throw new HayzenRpcError("Unavailable", "Sync cancelled.");
+                if (summary.requirements.length === 0) {
+                  throw new HayzenRpcError(
+                    "Unavailable",
+                    "The degree audit page had no requirements to read. Sync again later.",
+                  );
+                }
                 await deps.store.applyAuditSync({
                   universityId,
                   degreeAudit: summary,
