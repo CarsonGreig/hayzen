@@ -199,7 +199,9 @@ function TodayTab({
     () => buildDayTimeline(semester, tomorrow, now, tz),
     [semester, tomorrow, now, tz],
   );
+  const noTimetable = semester.meetings.length === 0;
   const lead = todayLead({
+    noTimetable,
     next: findNextClass(semester, now, tz),
     today,
     nowMin: local.minutesOfDay,
@@ -275,8 +277,14 @@ function TodayTab({
           )}
         </section>
       )}
-      <DayList title="Today" entries={today} isToday now={now} />
-      <DayList title="Tomorrow" entries={next} isToday={false} now={now} />
+      <DayList title="Today" entries={today} isToday now={now} noTimetable={noTimetable} />
+      <DayList
+        title="Tomorrow"
+        entries={next}
+        isToday={false}
+        now={now}
+        noTimetable={noTimetable}
+      />
     </>
   );
 }
@@ -285,11 +293,13 @@ function DayList({
   title,
   entries,
   isToday,
+  noTimetable,
   now,
 }: {
   readonly title: string;
   readonly entries: ReadonlyArray<DayEntry>;
   readonly isToday: boolean;
+  readonly noTimetable: boolean;
   readonly now: Date;
 }) {
   const shown = entries.filter(
@@ -300,7 +310,8 @@ function DayList({
       <h2 className="mb-1 text-xs font-medium text-muted-foreground">{title}</h2>
       {shown.length === 0 ? (
         <p className="flex items-center gap-3 py-2 text-sm text-muted-foreground">
-          {isToday && <Mascot pose="zen" className="size-16 flex-none" />} Nothing scheduled.
+          {isToday && <Mascot pose="zen" className="size-16 flex-none" />}{" "}
+          {noTimetable ? "Nothing due." : "Nothing scheduled."}
         </p>
       ) : (
         <ul className="divide-y divide-border/70">

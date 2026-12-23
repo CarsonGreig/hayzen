@@ -941,6 +941,7 @@ function DayTimeline({
   entries,
   nowMin,
   best,
+  noTimetable,
 }: {
   readonly label: string;
   readonly note: string;
@@ -948,6 +949,8 @@ function DayTimeline({
   /** Minutes of the day right now, when this is today. */
   readonly nowMin: number | null;
   readonly best: string | null;
+  /** True when no class times are known, so an empty day may still have classes. */
+  readonly noTimetable: boolean;
 }) {
   const rows: ReactNode[] = [];
   let nowShown = nowMin === null;
@@ -1031,7 +1034,9 @@ function DayTimeline({
         <span className="text-[0.75rem] text-fg-subtle">{note}</span>
       </h2>
       {entries.length === 0 ? (
-        <p className="text-[0.8125rem] text-fg-muted">No classes, exams or deadlines.</p>
+        <p className="text-[0.8125rem] text-fg-muted">
+          {noTimetable ? "Nothing due." : "No classes, exams or deadlines."}
+        </p>
       ) : (
         <ol>{rows}</ol>
       )}
@@ -1076,7 +1081,9 @@ export default function TodayPage() {
   );
   const next = useMemo(() => findNextClass(semester, now, tz), [semester, now, tz]);
   const best = useMemo(() => rankStudyRoi(semester, now, tz)[0], [semester, now, tz]);
+  const noTimetable = semester.meetings.length === 0;
   const lead = todayLead({
+    noTimetable,
     next,
     today: todayEntries,
     nowMin: local.minutesOfDay,
@@ -1136,6 +1143,7 @@ export default function TodayPage() {
           entries={todayEntries}
           nowMin={local.minutesOfDay}
           best={bestLabel}
+          noTimetable={noTimetable}
         />
         <DayTimeline
           label={formatDay(tomorrow, { weekday: "long" })}
@@ -1143,6 +1151,7 @@ export default function TodayPage() {
           entries={tomorrowEntries}
           nowMin={null}
           best={bestLabel}
+          noTimetable={noTimetable}
         />
         {overdue.length > 0 && (
           <Section title="Overdue" icon={<AlertTriangle size={13} />}>
