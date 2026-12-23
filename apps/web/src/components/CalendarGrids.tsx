@@ -337,7 +337,8 @@ export function Timetable({
                     key={m.id}
                     onClick={onOpenCourse && course ? () => onOpenCourse(course.id) : undefined}
                     className={cx(
-                      "absolute inset-x-1 overflow-hidden rounded-md border-l-[3px] px-1.5 py-1 text-[0.68rem] leading-tight",
+                      "absolute inset-x-1 overflow-hidden rounded-md border-l-[3px] px-1.5 text-[0.68rem] leading-tight",
+                      height < 40 ? "py-px" : "py-1",
                       color ? `${color.soft} ${color.text}` : "bg-surface-2 text-fg-muted",
                     )}
                     style={{
@@ -505,12 +506,13 @@ export function MonthGrid({
                       const chipTitle = [it.code, it.label].filter(Boolean).join(" ");
                       const chipClass = cx(
                         "block rounded px-1 py-0.5 text-[0.6875rem] leading-snug",
-                        it.exam
-                          ? "bg-warn-soft font-semibold text-warn"
-                          : it.course
-                            ? COURSE_COLOR[it.course.color].chip
-                            : "bg-surface-2 text-fg-muted",
-                        it.done && "line-through opacity-50",
+                        it.done
+                          ? "bg-surface-2 text-fg-subtle line-through"
+                          : it.exam
+                            ? "bg-warn-soft font-semibold text-warn"
+                            : it.course
+                              ? COURSE_COLOR[it.course.color].chip
+                              : "bg-surface-2 text-fg-muted",
                       );
                       const content = (
                         <span className="line-clamp-2 break-words">

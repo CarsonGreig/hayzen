@@ -580,7 +580,7 @@ function AssessmentTable(props: {
 
   const table = (
     <div className="card overflow-x-auto">
-      <table className="w-full min-w-[420px] table-fixed border-collapse text-[0.8125rem]">
+      <table className="w-full min-w-[480px] table-fixed border-collapse text-[0.8125rem]">
         <colgroup>
           <col />
           <col className="w-[9.25rem]" />
@@ -617,50 +617,53 @@ function AssessmentTable(props: {
                 )}
               >
                 <td className="min-w-0 py-2 pl-4 pr-2">
-                  <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex min-w-0 items-start gap-2">
                     <AssessmentActions a={a} demo={props.demo} />
-                    <button
-                      type="button"
-                      onClick={() => setAddDialog({ kind: "assessment", assessmentId: a.id })}
-                      title={a.title}
-                      className={cx(
-                        "min-w-0 cursor-pointer truncate text-left font-medium hover:text-brand-ink",
-                        dropped && "line-through decoration-muted-foreground/60",
-                      )}
-                    >
-                      {a.title}
-                    </button>
-                    {dropped && (
-                      <Badge
-                        variant="secondary"
-                        size="sm"
-                        title="Dropped under course drop-lowest rule"
+                    {/* The title keeps at least 10rem; badges and the source wrap below it first. */}
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+                      <button
+                        type="button"
+                        onClick={() => setAddDialog({ kind: "assessment", assessmentId: a.id })}
+                        title={a.title}
+                        className={cx(
+                          "min-w-[min(100%,10rem)] flex-1 cursor-pointer text-left font-medium hover:text-brand-ink",
+                          dropped && "line-through decoration-muted-foreground/60",
+                        )}
                       >
-                        Dropped
-                      </Badge>
-                    )}
-                    {isMissed && !dropped && (
-                      <Badge variant="secondary" size="sm">
-                        Missed
-                      </Badge>
-                    )}
-                    {a.state === "missing" && !isMissed && (
-                      <Badge variant="error" size="sm">
-                        Missing
-                      </Badge>
-                    )}
-                    {a.state === "excused" && (
-                      <Badge variant="secondary" size="sm">
-                        Excused
-                      </Badge>
-                    )}
-                    {a.sourceIds[0] && (
-                      <SourceChip
-                        sourceId={a.sourceIds[0]}
-                        label="Source"
-                        className="ml-auto flex-none"
-                      />
-                    )}
+                        <span className="line-clamp-3 break-words">{a.title}</span>
+                      </button>
+                      {dropped && (
+                        <Badge
+                          variant="secondary"
+                          size="sm"
+                          title="Dropped under course drop-lowest rule"
+                        >
+                          Dropped
+                        </Badge>
+                      )}
+                      {isMissed && !dropped && (
+                        <Badge variant="secondary" size="sm">
+                          Missed
+                        </Badge>
+                      )}
+                      {a.state === "missing" && !isMissed && (
+                        <Badge variant="error" size="sm">
+                          Missing
+                        </Badge>
+                      )}
+                      {a.state === "excused" && (
+                        <Badge variant="secondary" size="sm">
+                          Excused
+                        </Badge>
+                      )}
+                      {a.sourceIds[0] && (
+                        <SourceChip
+                          sourceId={a.sourceIds[0]}
+                          label="Source"
+                          className="flex-none"
+                        />
+                      )}
+                    </div>
                   </div>
                   <AssessmentDetails a={a} category={cat?.name} />
                 </td>
@@ -1173,7 +1176,7 @@ function AnnouncementsSection({
                 </span>
               </div>
               {ann.body && (
-                <p className="mt-0.5 line-clamp-2 whitespace-pre-line text-[0.74rem] leading-snug text-fg-muted">
+                <p className="mt-0.5 line-clamp-2 text-[0.74rem] leading-snug text-fg-muted">
                   {ann.body}
                 </p>
               )}
@@ -1485,7 +1488,7 @@ function CourseDetail({ courseId }: { readonly courseId: string }) {
           </span>
         }
         actions={
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <div className="flex items-center gap-2">
               <Button
                 size="sm"
@@ -1521,7 +1524,7 @@ function CourseDetail({ courseId }: { readonly courseId: string }) {
       />
       <InlineError message={error} />
 
-      <div className="grid gap-x-8 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="grid grid-cols-1 gap-x-8 @min-[58rem]/page:grid-cols-[minmax(0,1fr)_340px]">
         <div className="min-w-0">
           {items.length === 0 && (
             <EmptyNote
@@ -1584,7 +1587,7 @@ function CourseDetail({ courseId }: { readonly courseId: string }) {
             </p>
           )}
         </div>
-        <div className="space-y-6">
+        <div className="flex flex-col gap-6">
           <MaterialsSection course={course} />
           {items.length > 0 && <Simulator course={course} items={items} />}
           {announcements.length > 0 && (
