@@ -3,6 +3,7 @@ import {
   HayzenRpcError,
   type Announcement,
   type Assessment,
+  type GradeCategory,
   type Source,
   type SyncProgressEvent,
   type UniversityId,
@@ -12,16 +13,20 @@ import {
   canvasAnnouncementsPath,
   canvasAssignmentsPath,
   canvasCoursesPath,
+  canvasGrading,
+  canvasGroupsPath,
   canvasNextPath,
+  isCanvasCategory,
   parseCanvasAnnouncements,
   parseCanvasAssignments,
   parseCanvasCourses,
+  parseCanvasGroups,
   type CanvasCourse,
 } from "@hayzen/core/canvas";
 import type { BrightspaceBridge, ProposeChangeInput, SemesterStore } from "../interfaces.js";
 
 const MAX_PAGES = 12;
-const MAX_REQUESTS = 150;
+const MAX_REQUESTS = 200;
 const MAX_COURSES = 50;
 const MAX_INLINE_RETRY_MS = 3000;
 const DEFAULT_RETRY_MS = 1000;
@@ -153,6 +158,10 @@ export async function syncCanvasLms(params: {
     prev.origin === "real"
       ? new Map(prev.assessments.map((assessment) => [assessment.id, assessment]))
       : new Map<Assessment["id"], Assessment>();
+  const previousCategories =
+    prev.origin === "real"
+      ? new Map(prev.courses.map((course) => [course.id, course.grading?.categories ?? []]))
+      : new Map<string, GradeCategory[]>();
   const assessments = new Map<Assessment["id"], Assessment>();
   const announcements = new Map<Announcement["id"], Announcement>();
   const sources = new Map<Source["id"], Source>();
@@ -164,7 +173,26 @@ export async function syncCanvasLms(params: {
     const assignmentRows = await collect(canvasAssignmentsPath(canvasCourse.canvasId), (data) =>
       parseCanvasAssignments(data, canvasCourse, context, observedAt),
     );
-    for (const { assessment, source } of assignmentRows) {
+    const groups =
+      canvasCourse.groupWeights === undefined
+        ? []
+        : await collect(canvasGroupsPath(canvasCourse.canvasId), parseCanvasGroups, true);
+    const weights = canvasGrading(canvasCourse, groups, assignmentRows);
+    const stored = previousCategories.get(canvasCourse.course.id) ?? [];
+    // Weights that no longer match Canvas are removed. A refused request (no groups) is no evidence, so it keeps them.
+    const grading =
+      weights?.grading ??
+      (groups.length > 0 && stored.some((c) => isCanvasCategory(c.id))
+        ? { categories: stored.filter((c) => !isCanvasCategory(c.id)) }
+        : undefined);
+    if (grading) {
+      courses.set(canvasCourse.canvasId, {
+        ...canvasCourse,
+        course: { ...canvasCourse.course, grading },
+      });
+    }
+    for (const { assessment: read, source } of assignmentRows) {
+      const assessment: Assessment = { ...read, ...weights?.links.get(read.id) };
       if (assessments.has(assessment.id)) continue;
       sources.set(source.id, source);
       const old = previousAssessments.get(assessment.id);

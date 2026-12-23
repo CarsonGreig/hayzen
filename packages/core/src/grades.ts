@@ -1,4 +1,5 @@
 import { evaluateGradePlan } from "./grade-plan.js";
+import { universityLetterGrade } from "./universities.js";
 import type { Assessment, AssessmentId, Course, GradeCategory } from "@hayzen/contracts";
 
 export interface GradeSummary {
@@ -212,16 +213,58 @@ function evaluateEqualCategoryStanding(
   return { gradedWeight, earned, droppedIds };
 }
 
+/** A score the student typed in: on work they added, or on synced work the LMS has not posted a grade for. */
+const isTypedScore = (a: Assessment): boolean =>
+  a.score !== null && (a.sourceIds.length === 0 || a.displayedGrade === undefined);
+
 /**
- * Deterministic grade calculator and what-if simulator.
- * Evaluates flat weights or confirmed category, drop-lowest, weighted-item, minimum-exam, and bonus rules.
- * Never guesses missing weights or incomplete rules (DESIGN.md rule 7).
+ * The LMS's own total, when it is the better answer for "my current grade". Ours can differ: Canvas counts a group in
+ * full once one item in it is graded, and it knows extra credit. Only our calculation answers a confirmed plan, a
+ * what-if, or a typed-in score, and the last only when it has a weight for every graded item.
  */
+function officialPercent(
+  course: Course,
+  assessments: ReadonlyArray<Assessment>,
+  scenario: Readonly<Record<string, number | null | undefined>>,
+  own: GradeSummary,
+): number | null {
+  if (!course.lmsGrade || course.syllabus?.plan || Object.keys(scenario).length > 0) return null;
+  const ownCoversAll = own.currentPercent !== null && own.unweightedGradedCount === 0;
+  return ownCoversAll && assessments.some(isTypedScore) ? null : course.lmsGrade.percent;
+}
+
+/** Letter for the current grade: the LMS's own when it totals this very percent, else the school's cutoffs. */
+export function currentLetterGrade(course: Course, percent: number | null): string {
+  const lms = course.lmsGrade;
+  return lms?.letter && lms.percent === percent
+    ? lms.letter
+    : universityLetterGrade(percent, course.universityId);
+}
+
+/** Current standing (the LMS's total when it gives one) with the weights, drops and what-if math behind it. */
 export function evaluateCourseGrades(
   course: Course,
   assessments: ReadonlyArray<Assessment>,
   target = 85,
   scenario: Readonly<Record<string, number | null | undefined>> = {},
+): CourseGradesResult {
+  const result = evaluateGradingRules(course, assessments, target, scenario);
+  const official = officialPercent(course, assessments, scenario, result.summary);
+  return official === null
+    ? result
+    : { ...result, summary: { ...result.summary, currentPercent: official } };
+}
+
+/**
+ * Deterministic grade calculator and what-if simulator.
+ * Evaluates flat weights or confirmed category, drop-lowest, weighted-item, minimum-exam, and bonus rules.
+ * Never guesses missing weights or incomplete rules (DESIGN.md rule 7).
+ */
+function evaluateGradingRules(
+  course: Course,
+  assessments: ReadonlyArray<Assessment>,
+  target: number,
+  scenario: Readonly<Record<string, number | null | undefined>>,
 ): CourseGradesResult {
   if (course.syllabus?.plan)
     return evaluateGradePlan(course.syllabus.plan, assessments, target, scenario);
@@ -502,7 +545,7 @@ export function evaluateCourseGrades(
   const baseEval =
     Object.keys(scenario).length === 0
       ? null
-      : evaluateCourseGrades(course, assessments, target, {});
+      : evaluateGradingRules(course, assessments, target, {});
   const baseRequired = baseEval ? baseEval.simulation.requiredOnOpen : requiredOnOpen;
   const baseMaximumPossible = baseEval ? baseEval.summary.maximumPossible : maximumPossible;
 
