@@ -15,6 +15,7 @@ import {
   isPlatformSignInCompleteUrl,
   isPortalOriginReady,
   isSsoLogoutUrl,
+  portalDirectRetryUrl,
   KeyedLock,
   sisEntryUrl,
 } from "@hayzen/core";
@@ -1738,12 +1739,10 @@ export function createElectronBrightspaceBridge(
     // If an entry page (like uAchieve /dashboard) landed before triggering SAML and the subsequent GET
     // to `opts.path` (like /selfservice/audit/list.html) hit an SSO redirect, retry by navigating the
     // hidden window directly to `${expectedOrigin}${path}` so Chromium completes the real SAML flow.
-    const directTargetUrl = `${opts.expectedOrigin}${opts.path.startsWith("/") ? opts.path : `/${opts.path}`}`;
+    const directTargetUrl = portalDirectRetryUrl(universityId, opts);
     if (
+      directTargetUrl &&
       (first.res.redirectedToSso || first.res.status === 401) &&
-      (opts.method ?? "GET") === "GET" &&
-      !opts.clearOriginCookiesBeforeEntry &&
-      opts.entryUrl !== directTargetUrl &&
       !signal?.aborted
     ) {
       const retry = await runAttempt(true, first.win ?? undefined, {

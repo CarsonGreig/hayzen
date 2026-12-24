@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Connection } from "@hayzen/contracts";
 import {
+  auditEntryUrl,
   classifySsoPageState,
   configuredProvidersForUniversity,
   finalizeInterruptedConnection,
+  getUniversity,
   isBrightspaceLoginUrl,
   isPlatformSignInCompleteUrl,
   isPortalOriginReady,
@@ -12,8 +14,73 @@ import {
   isSsoLogoutUrl,
   mapWithConcurrency,
   markConnectionSyncing,
+  portalDirectRetryUrl,
+  sisEntryUrl,
   transitionConnection,
+  UNIVERSITIES,
 } from "./index.js";
+
+describe("portalDirectRetryUrl", () => {
+  const banner = {
+    entryUrl: "https://ssoman.carleton.ca/ssomanager/c/SSB",
+    expectedOrigin: "https://central.carleton.ca",
+    path: "/prod/bwskfshd.P_CrseSchdDetl",
+  };
+
+  it("retries on the target page when the entry is not the identity provider", () => {
+    expect(portalDirectRetryUrl("carleton", banner)).toBe(
+      "https://central.carleton.ca/prod/bwskfshd.P_CrseSchdDetl",
+    );
+    expect(
+      portalDirectRetryUrl("carleton", { ...banner, path: "prod/bwskfshd.P_CrseSchdDetl" }),
+    ).toBe("https://central.carleton.ca/prod/bwskfshd.P_CrseSchdDetl");
+  });
+
+  it("does not retry a POST, a cookie-clearing entry, or the entry page itself", () => {
+    expect(portalDirectRetryUrl("carleton", { ...banner, method: "POST" })).toBeNull();
+    expect(
+      portalDirectRetryUrl("carleton", { ...banner, clearOriginCookiesBeforeEntry: true }),
+    ).toBeNull();
+    expect(
+      portalDirectRetryUrl("carleton", {
+        ...banner,
+        entryUrl: "https://central.carleton.ca/prod/bwskfshd.P_CrseSchdDetl",
+      }),
+    ).toBeNull();
+    expect(portalDirectRetryUrl("carleton", { ...banner, entryUrl: "not a url" })).toBeNull();
+  });
+
+  it("keeps the direct retry for every built-in university except TMU", () => {
+    const skipped: string[] = [];
+    for (const uni of Object.values(UNIVERSITIES)) {
+      const entries = [sisEntryUrl(uni), auditEntryUrl(uni)].filter((u): u is string => u !== null);
+      for (const entryUrl of entries) {
+        const retry = portalDirectRetryUrl(uni.id, {
+          entryUrl,
+          expectedOrigin: new URL(entryUrl).origin,
+          path: "/a-page-that-is-not-the-entry",
+        });
+        if (retry === null) skipped.push(uni.id);
+      }
+    }
+    expect(skipped).toEqual(["tmu"]);
+  });
+
+  it("does not open a TMU page directly when CAS itself asked for sign-in", () => {
+    const tmu = getUniversity("tmu");
+    const sis = tmu.sis!;
+    if (sis.driver !== "peoplesoft_cs") throw new Error("expected PeopleSoft");
+    // Signed out of CAS, the launch URL stops at the login form. Opening My Class Schedule instead
+    // would start a gateway session nobody finishes and come back as HTTP 404, not "sign in again".
+    expect(
+      portalDirectRetryUrl("tmu", {
+        entryUrl: sisEntryUrl(tmu)!,
+        expectedOrigin: sis.origin,
+        path: `${sis.componentBase}${sis.classSchedule}`,
+      }),
+    ).toBeNull();
+  });
+});
 
 describe("SSO URL predicates", () => {
   it("recognizes IdP, MFA, and CAS redirect URLs vs authenticated targets", () => {

@@ -290,6 +290,100 @@ describe("createElectronBrightspaceBridge hidden window lifecycle", () => {
   });
 });
 
+describe("portal fetch when the first attempt hits SSO", () => {
+  const CAS_LAUNCH =
+    "https://cas.torontomu.ca/login?service=https%3A%2F%2Fsis.torontomu.ca%2Fpsp%2Fcsprd%2FEMPLOYEE%2FSA%2Fs%2FWEBLIB_RYERSON.FUNCLIB_01.FieldFormula.IScript_LaunchPage";
+  const COMPONENTS = "/psc/csprd/EMPLOYEE/SA/c/";
+  const tmuPage = (component: string) => ({
+    entryUrl: CAS_LAUNCH,
+    expectedOrigin: "https://sis.torontomu.ca",
+    path: `${COMPONENTS}SA_LEARNER_SERVICES.${component}.GBL`,
+  });
+  const navigations = () =>
+    createdWindows.flatMap((w) => w.loadURL.mock.calls.map(([url]) => url as string));
+
+  /** Follows `land` for each navigation, then answers the page inspection and the portal fetch. */
+  const servePortal = (
+    land: (url: string) => { url: string; login?: boolean },
+    respond: () => { status: number; redirectedToSso: boolean },
+  ) => {
+    onLoadURLHook = (win, requested) => {
+      const page = land(requested);
+      win.webContents.url = page.url;
+      win.webContents.executeJavaScript = vi.fn(async (script: string) =>
+        script.includes("hasSamlAutoPostForm")
+          ? {
+              url: page.url,
+              hasSamlAutoPostForm: false,
+              hasInteractiveLoginPrompt: page.login ?? false,
+              isSsoButtonPresent: false,
+              hasBannerLogoutMarker: false,
+            }
+          : { ...respond(), html: "<html></html>", finalUrl: page.url },
+      );
+      queueMicrotask(() => win.webContents.emit("did-finish-load"));
+    };
+  };
+
+  it("asks for TMU sign-in on every page when CAS is signed out, never the gateway's 404", async () => {
+    const bridge = createElectronBrightspaceBridge(() => null);
+    let gatewayPending = false;
+    servePortal(
+      (url) => {
+        if (new URL(url).hostname === "cas.torontomu.ca") return { url, login: true };
+        if (gatewayPending) return { url };
+        gatewayPending = true;
+        return { url: "https://cas.torontomu.ca/login", login: true };
+      },
+      () => ({ status: 404, redirectedToSso: false }),
+    );
+    for (const component of ["SSS_STUDENT_CENTER", "SSR_SSENRL_LIST"]) {
+      const res = await bridge.fetchPortalPage!("tmu", tmuPage(component));
+      expect(res).toMatchObject({ status: 401, redirectedToSso: true });
+    }
+    expect(navigations()).toEqual([CAS_LAUNCH, CAS_LAUNCH]);
+    await bridge.endSync?.();
+  });
+
+  it("signs in to TMU silently while the CAS session is valid", async () => {
+    const bridge = createElectronBrightspaceBridge(() => null);
+    servePortal(
+      () => ({
+        url: `https://sis.torontomu.ca${COMPONENTS}NUI_FRAMEWORK.PT_LANDINGPAGE.GBL?Blackboard=true`,
+      }),
+      () => ({ status: 200, redirectedToSso: false }),
+    );
+    for (const component of ["SSS_STUDENT_CENTER", "SSR_SSENRL_LIST"]) {
+      const res = await bridge.fetchPortalPage!("tmu", tmuPage(component));
+      expect(res).toMatchObject({ status: 200, redirectedToSso: false });
+    }
+    expect(navigations()).toEqual([CAS_LAUNCH]);
+    await bridge.endSync?.();
+  });
+
+  it("still retries Carleton's degree audit on the target page", async () => {
+    const bridge = createElectronBrightspaceBridge(() => null);
+    const origin = "https://carleton.uachieve.com";
+    const path = "/selfservice/audit/list.html";
+    let fetches = 0;
+    servePortal(
+      (url) => ({ url }),
+      () =>
+        ++fetches === 1
+          ? { status: 200, redirectedToSso: true }
+          : { status: 200, redirectedToSso: false },
+    );
+    const res = await bridge.fetchPortalPage!("carleton", {
+      entryUrl: `${origin}/dashboard`,
+      expectedOrigin: origin,
+      path,
+    });
+    expect(res).toMatchObject({ status: 200, redirectedToSso: false });
+    expect(navigations()).toEqual([`${origin}/dashboard`, `${origin}${path}`]);
+    await bridge.endSync?.();
+  });
+});
+
 describe("openSignInWindow load errors", () => {
   it("retries a reset SSO hop from a fresh sign-in, not the stale SAMLRequest URL, and suggests pausing a VPN", async () => {
     const bridge = createElectronBrightspaceBridge(() => null);
