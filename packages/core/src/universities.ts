@@ -24,6 +24,8 @@ export interface CanvasDriverConfig {
   readonly timeZone: string;
   /** Canvas terms that hold training and resource sites rather than classes. */
   readonly skipTerms?: ReadonlyArray<string>;
+  /** Four-digit course numbers end in a level letter that is part of the code (Ontario Tech: "CSCI 1060U"). */
+  readonly courseLevelLetter?: boolean;
 }
 
 export interface MoodleDriverConfig {
@@ -501,6 +503,7 @@ const BUILTIN_UNIVERSITIES: Record<string, UniversityProfile> = Object.assign(
         timeZone: "America/Toronto",
         // Advising and student-life/community sites, not classes.
         skipTerms: ["Default Term"],
+        courseLevelLetter: true,
       },
       // No `sis` or `audit`: MyOntarioTech uses Banner 9 and a separate MyCampus IdP (sts.dc-uoit.ca).
     },

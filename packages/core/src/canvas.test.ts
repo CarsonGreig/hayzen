@@ -571,6 +571,18 @@ describe("Canvas API request boundary", () => {
         },
         {
           id: 5,
+          course_code: "CSCI-2998W-001",
+          name: "Synthetic Work Term",
+          term: { name: "Winter 2027" },
+        },
+        {
+          id: 6,
+          course_code: "csci1061u_202609",
+          name: "Synthetic Lowercase",
+          term: { name: "Fall 2026" },
+        },
+        {
+          id: 7,
           course_code: "SYNTHETIC-ADVISING",
           name: "Synthetic Advising Hub",
           term: { name: "Default Term" },
@@ -583,6 +595,8 @@ describe("Canvas API request boundary", () => {
       "CSCI 2000U",
       "CSCI 3000U",
       "CSCI 5010G",
+      "CSCI 2998W",
+      "CSCI 1061U",
     ]);
     expect(listUniversitySummaries().find((u) => u.id === "ontariotechu")).toMatchObject({
       name: "Ontario Tech University",

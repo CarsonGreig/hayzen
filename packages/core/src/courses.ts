@@ -136,6 +136,18 @@ const WEAK_NON_COURSE_NAME_RE =
 const UTORONTO_CODE_RE =
   /(?:^|[^A-Za-z0-9])([A-Z]{3}(?:\d{3}|[A-D]\d{2})[HY][135])(?=[FSY]?(?:$|[^A-Za-z0-9]))/;
 
+const LEVEL_LETTER_CODE_RE =
+  /(?:^|[^A-Za-z0-9])([A-Z]{3,4})[\s_-]?(\d{4}[CEGTUW])(?=$|[^A-Za-z0-9])/i;
+
+/**
+ * Extract a code whose number ends in a level letter, like Ontario Tech's `"CSCI 1060U"`. Used only for
+ * schools whose manifest sets `courseLevelLetter`; elsewhere that letter is a section (`"COMP 3005C"`).
+ */
+export function extractLevelLetterCourseCode(text: string): string | null {
+  const m = text.match(LEVEL_LETTER_CODE_RE);
+  return m ? `${m[1]} ${m[2]}`.toUpperCase() : null;
+}
+
 /** Normalize a course code like `"COMP 3005"` or `"comp-3005"` to `"COMP3005"`. */
 export function normalizeCourseCode(code: string): string {
   return code.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
@@ -188,11 +200,10 @@ export function extractCourseCode(text: string): string | null {
   // Checked first: the pattern below would read the section in "CSC207H1Y LEC5101" as the course.
   const utoronto = text.match(UTORONTO_CODE_RE);
   if (utoronto) return utoronto[1]!;
-  // Match 2-5 letter department code + 4-digit course number (keeping Ontario Tech's 5th level letter
-  // C/E/G/T/U on 3-4 letter subjects, while stripping glued section/lab suffixes like COMP3005A, SYSC2310L4E)
+  // Match 2-5 letter department code + 4-digit course number (ignoring glued section/lab suffix like COMP3005A, SYSC2310L4E, COMP2401T2)
   // OR 3-digit course number with optional single letter suffix (e.g. PHYS 201A, CS 101).
   const re =
-    /(?:^|[^A-Za-z0-9])([A-Z]{2,5})([\s_-])?(\d{4}[CEGTU](?=$|[^A-Za-z0-9])|\d{4}(?=(?:[LT]\d+[A-Z]?|[A-Z]\d?[A-Z]?)?(?:$|[^A-Za-z0-9]))|\d{3}[A-Z]?(?=$|[^A-Za-z0-9]))/g;
+    /(?:^|[^A-Za-z0-9])([A-Z]{2,5})[\s_-]?(\d{4}(?=(?:[LT]\d+[A-Z]?|[A-Z]\d?[A-Z]?)?(?:$|[^A-Za-z0-9]))|\d{3}[A-Z]?(?=$|[^A-Za-z0-9]))/g;
   const upper = text.toUpperCase();
   // First pass: check exact-case uppercase subject codes in the original text to avoid matching normal words like "Fall 2026" or "Lab 101".
   for (const source of [text, upper]) {
@@ -200,16 +211,8 @@ export function extractCourseCode(text: string): string | null {
     let m: RegExpExecArray | null;
     while ((m = re.exec(source)) !== null) {
       const subject = m[1]!.toUpperCase();
-      const hasSeparator = Boolean(m[2]);
-      let num = m[3]!.toUpperCase();
+      const num = m[2]!.toUpperCase();
       if (NON_SUBJECT_PREFIXES.has(subject)) continue;
-      // Keep Ontario Tech's 5th level letter (U/G/C/E/T) on 3-4 letter subjects; without a separator,
-      // only U is kept so Carleton glued sections like COMP3005C still strip to COMP 3005.
-      if (num.length === 5) {
-        const keepSuffix =
-          subject.length >= 3 && subject.length <= 4 && (hasSeparator || num.endsWith("U"));
-        if (!keepSuffix) num = num.slice(0, 4);
-      }
       // Avoid matching a bare 4-digit year glued to a generic short word like "FY2026" or "CO2026"
       if (subject.length <= 2 && /^20\d{2}$/.test(num)) continue;
       return `${subject} ${num}`;
