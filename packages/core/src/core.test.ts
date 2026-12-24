@@ -320,7 +320,7 @@ describe("university grade scales", () => {
     });
   });
 
-  it("uses Ontario Tech's 4.3 undergraduate scale (no C-, D+ or D-) and counts FAL, FALC and WF as zero", () => {
+  it("uses Ontario Tech's 4.3 undergraduate scale (no C-, D+ or D-), counts FAL and WF as zero and leaves FALC out", () => {
     const otu = getUniversity("ontariotechu");
     expect(otu.id).toBe("ontariotechu");
     expect(otu.gradePoints).toEqual({
@@ -354,7 +354,7 @@ describe("university grade scales", () => {
     ).toBe(true);
     expect(configuredProvidersForUniversity("ontariotechu")).toEqual(["brightspace"]);
 
-    // (4.3 × 3 + 2 × 3 + 0 × 3 + 0 × 3) / 12 = 1.58; C- is not awarded; only passing courses earn credit.
+    // (4.3 × 3 + 2 × 3 + 0 × 3 + 0 × 3) / 12 = 1.58; C- is not awarded and FALC is not in the GPA; only passing courses earn credit.
     const sim = simulateCgpa(
       [],
       [
@@ -363,11 +363,12 @@ describe("university grade scales", () => {
         { credits: 3, expectedGrade: "FAL" },
         { credits: 3, expectedGrade: "wf" },
         { credits: 3, expectedGrade: "C-" },
+        { credits: 3, expectedGrade: "FALC" },
       ],
       "ontariotechu",
     );
     expect(sim).toMatchObject({ projectedGpa: 1.58, gpaScale: 4.3, projectedTotalCredits: 6 });
-    expect(sim.unmappedGrades).toEqual(["C-"]);
+    expect(sim.unmappedGrades).toEqual(["C-", "FALC"]);
   });
 
   it("projects a uOttawa CGPA from those values, and treats B- as not a uOttawa grade", () => {

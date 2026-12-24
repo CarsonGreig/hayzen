@@ -48,7 +48,7 @@ To connect later, or to sign in again:
 
    Your ACORN timetable, exams and official grades, and your Degree Explorer audit, do not sync yet. Projected letter grades use U of T's undergraduate scale (A from 85%).
 
-   At **Ontario Tech University**, sign in with your Banner ID and network password through ADFS. Hayzen syncs:
+   At **Ontario Tech University**, sign in with your student number and network password. Hayzen syncs:
    - **Canvas** (`learn.ontariotechu.ca`) — active courses, assignment deadlines, your submissions and released grades, and announcements. Sites in Canvas's "Default Term" (advising, student life) are left out
 
    Your MyOntarioTech timetable, exams and official grades do not sync yet. Projected letter grades and GPA use Ontario Tech's undergraduate 4.3 scale (A+ from 90%, D from 50%; no C-, D+ or D-).

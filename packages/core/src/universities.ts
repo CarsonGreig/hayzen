@@ -494,9 +494,10 @@ const BUILTIN_UNIVERSITIES: Record<string, UniversityProfile> = Object.assign(
         ["D", 50],
       ],
       gradePoints: ONTARIOTECHU_GRADE_POINTS,
-      // FAL / FALC (failing pass/fail) and WF (failure for non-attendance) count as 0 in the GPA.
+      // FAL (failed pass/fail course) and WF (failure for non-attendance) count as 0 in the GPA.
+      // FALC (failed co-op work term or internship) earns no credit and stays out of it.
       failingGrades: ["F", "FAL", "FALC", "WF"],
-      zeroPointGrades: ["FAL", "FALC", "WF"],
+      zeroPointGrades: ["FAL", "WF"],
       lms: {
         driver: "canvas_lms",
         origin: "https://learn.ontariotechu.ca",
