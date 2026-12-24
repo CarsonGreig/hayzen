@@ -38,6 +38,7 @@ import {
 } from "@hayzen/core";
 import type { BrightspaceService } from "../brightspace/sync.js";
 import {
+  heldTermNote,
   syncPeopleSoftAudit,
   syncPeopleSoftSis,
   type PeopleSoftSyncContext,
@@ -703,7 +704,9 @@ export async function syncUniversityAll(deps: {
                 emit({
                   platform: "banner_sis",
                   phase: "done",
-                  message: `Synced ${meetingsSynced} class meetings${termLabel ? ` (${termLabel})` : ""} and ${examsSynced} exams from ${uni.portalName}.`,
+                  message: sisSaved.heldTerm
+                    ? heldTermNote(sisSaved.heldTerm)
+                    : `Synced ${meetingsSynced} class meetings${termLabel ? ` (${termLabel})` : ""} and ${examsSynced} exams from ${uni.portalName}.`,
                   done: 5,
                   total: 5,
                 });

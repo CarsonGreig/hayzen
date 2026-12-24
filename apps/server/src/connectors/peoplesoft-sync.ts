@@ -31,7 +31,12 @@ import {
   type PeopleSoftTermOption,
   type UniversityProfile,
 } from "@hayzen/core";
-import type { BrightspaceBridge, PortalFetchResult, SemesterStore } from "../interfaces.js";
+import type {
+  BrightspaceBridge,
+  HeldSisTerm,
+  PortalFetchResult,
+  SemesterStore,
+} from "../interfaces.js";
 
 /**
  * Oracle PeopleSoft Campus Solutions sync (uOttawa uoCampus), the PeopleSoft counterpart of the
@@ -158,6 +163,10 @@ async function openTermPage<T>(
   }
   return null;
 }
+
+/** What the SIS row says when the timetable belongs to a term that has not started yet. */
+export const heldTermNote = (held: HeldSisTerm): string =>
+  `${held.label} classes start ${held.firstClassDate}. Hayzen switches to that term on ${held.switchDate}.`;
 
 /** Timetable, exams, transcript/CGPA and holds from PeopleSoft Student Self Service. */
 export async function syncPeopleSoftSis(
@@ -341,7 +350,9 @@ export async function syncPeopleSoftSis(
     emit({
       platform: "banner_sis",
       phase: "done",
-      message: `Synced ${saved.meetingsSynced} class meetings${termLabel ? ` (${termLabel})` : ""} and ${saved.examsSynced} exams from ${uni.portalName}.`,
+      message: saved.heldTerm
+        ? heldTermNote(saved.heldTerm)
+        : `Synced ${saved.meetingsSynced} class meetings${termLabel ? ` (${termLabel})` : ""} and ${saved.examsSynced} exams from ${uni.portalName}.`,
       done: SIS_STEPS,
       total: SIS_STEPS,
     });

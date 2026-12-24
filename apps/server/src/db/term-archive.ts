@@ -14,6 +14,7 @@ import type {
   UniversityId,
 } from "@hayzen/contracts";
 import { HayzenRpcError } from "@hayzen/contracts/protocol";
+import type { HeldSisTerm } from "../interfaces.js";
 import { identifyNotebookMaterial, parseAcademicTerm } from "@hayzen/core";
 
 const SEASON_ORDER = ["winter", "spring", "summer", "fall"] as const;
@@ -278,6 +279,7 @@ export function archiveBeforeBrightspaceSync(
   universityId: UniversityId,
   syncedAt: string,
   revision: number,
+  today: string,
 ): string | null {
   if (courses.length === 0) return null;
   const knownTerms = distinctCourseTerms(courses);
@@ -297,6 +299,14 @@ export function archiveBeforeBrightspaceSync(
     }
     return null;
   }
+  if (upcomingTimetableYields(db, detectedTerm, today)) {
+    db.exec(`
+      DELETE FROM meetings;
+      DELETE FROM exams;
+      DELETE FROM sources WHERE json_extract(json, '$.kind') IN ('banner_schedule','banner_exam');
+    `);
+    return detectedTerm;
+  }
   archiveBeforeSync(
     db,
     detectedTerm,
@@ -306,6 +316,73 @@ export function archiveBeforeBrightspaceSync(
     "Existing course terms could not be dated. No courses were replaced.",
   );
   return detectedTerm;
+}
+
+/** How long before a term's first class the SIS may move the workspace into it. */
+const UPCOMING_TERM_LEAD_DAYS = 7;
+
+type DatedMeeting = { readonly startDate?: string | undefined };
+
+/** The first class and the day the workspace may move into that term; null once that day is here or when no date is known. */
+function upcomingSwitch(
+  meetings: readonly DatedMeeting[],
+  today: string,
+): Pick<HeldSisTerm, "firstClassDate" | "switchDate"> | null {
+  const firstClassDate = meetings.flatMap((m) => (m.startDate ? [m.startDate] : [])).sort()[0];
+  if (!firstClassDate) return null;
+  const first = Date.parse(`${firstClassDate}T00:00:00Z`);
+  if (Number.isNaN(first)) return null;
+  const switchDate = new Date(first - UPCOMING_TERM_LEAD_DAYS * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+  return today < switchDate ? { firstClassDate, switchDate } : null;
+}
+
+/**
+ * A SIS can list only the next term weeks before it starts (TMU drops the finished term from My
+ * Class Schedule), while the LMS still serves the term that just ended and its grades are still
+ * arriving. Rolling over then archives live courses the LMS keeps updating and every LMS sync is
+ * refused as older data. So a newer SIS term waits until `UPCOMING_TERM_LEAD_DAYS` before its
+ * first class. Without a class start date there is nothing to wait for and rollover proceeds.
+ * `today` is the student's local date.
+ */
+export function heldUpcomingSisTerm(
+  db: DatabaseSync,
+  payload: {
+    readonly termLabel?: string | undefined;
+    readonly meetings: readonly DatedMeeting[];
+  },
+  today: string,
+): HeldSisTerm | null {
+  const incoming = singleAcademicTerm(payload.termLabel);
+  const current = liveAcademicTerm(db);
+  if (!incoming || !current || incoming.order <= current.order || !hasCourses(db)) return null;
+  const upcoming = upcomingSwitch(payload.meetings, today);
+  return upcoming && { label: incoming.label, ...upcoming };
+}
+
+/** An exam page can still list the live term while the timetable has moved on. Undated terms go by the exam date. */
+export function isExamBeforeTerm(
+  exam: { readonly termCode?: string | undefined; readonly date: string },
+  held: HeldSisTerm,
+): boolean {
+  const examTerm = singleAcademicTerm(exam.termCode);
+  return examTerm
+    ? examTerm.order < singleAcademicTerm(held.label)!.order
+    : exam.date < held.firstClassDate;
+}
+
+/** True when the workspace holds only an upcoming SIS timetable, saved before the LMS first reported the current term. */
+function upcomingTimetableYields(db: DatabaseSync, lmsTerm: string, today: string): boolean {
+  const incoming = singleAcademicTerm(lmsTerm);
+  const current = liveAcademicTerm(db);
+  if (!incoming || !current || incoming.order >= current.order || hasCourses(db)) return false;
+  if (db.prepare("SELECT 1 FROM archived_terms WHERE label = ?").get(incoming.label)) return false;
+  const meetings = db
+    .prepare("SELECT json FROM meetings")
+    .all()
+    .map((r) => JSON.parse(r.json as string) as DatedMeeting);
+  return upcomingSwitch(meetings, today) !== null;
 }
 
 export function archiveBeforeSisSync(

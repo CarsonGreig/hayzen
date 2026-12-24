@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
+import { createDemoSemester } from "@hayzen/core/demo";
 import type { ConnectionProvider, RpcServerFrame, SyncProgressEvent } from "@hayzen/contracts";
 import { createBrightspaceService } from "./brightspace/sync.js";
 import { buildSemesterContext } from "./ai/local-cli.js";
@@ -1875,6 +1876,101 @@ describe("TMU MyServiceHub (PeopleSoft) sync", () => {
       await store.close();
     }
   }, 30_000);
+});
+
+describe("SIS that lists only the next term between terms", () => {
+  const psTerm = "2027 Winter Term";
+  const uottawa = (o: PortalFetchOptions): string => {
+    if (!o.path.includes("SSR_SSENRL_LIST")) return psForm("SYNTH", "");
+    if (o.method !== "POST") return psTermGrid("SSR_SSENRL_LIST", "TERM_CAR", [psTerm]);
+    return psForm(
+      "SSR_SSENRL_LIST",
+      `${psSpan("DERIVED_REGFRM1_SSR_STDNTKEY_DESCR$11$", psTerm)}
+<table><tr><td class='PAGROUPDIVIDER' align='left'>SYN 200 - NEXT COURSE</td></tr></table>
+${psSpan("STATUS$0", "Enrolled")}${psSpan("MTG_COMP$0", "Lecture")}
+${psSpan("MTG_SCHED$0", "MoWe 10:00AM - 11:20AM")}${psSpan("MTG_DATES$0", "01/11/2027 - 04/12/2027")}`,
+    );
+  };
+  const carleton = (o: PortalFetchOptions): string => {
+    if (o.path.includes("P_CrseSchdDetl"))
+      return `<form action="/prod/bwcklibs.P_StoreTerm" method="post"><select name="term_in"><option value="202710">Winter 2027</option></select></form>`;
+    if (!o.path.includes("P_StoreTerm")) return "<html><body></body></html>";
+    return `<table class="datadisplaytable"><caption class="captiontext">Next Course - SYNT 2000 - A</caption>
+<tr><th class="ddlabel">CRN:</th><td class="dddefault">11111</td></tr></table>
+<table class="datadisplaytable"><caption class="captiontext">Scheduled Meeting Times</caption>
+<tr><th>Type</th><th>Time</th><th>Days</th><th>Where</th><th>Date Range</th><th>Schedule Type</th><th>Instructors</th></tr>
+<tr><td>Class</td><td>2:35 pm - 3:55 pm</td><td>MW</td><td>ME 3275</td><td>Jan 11, 2027 - Apr 12, 2027</td><td>Lecture</td><td>TBA</td></tr></table>`;
+  };
+
+  it.each([
+    ["uottawa", uottawa],
+    ["carleton", carleton],
+  ] as const)(
+    "%s keeps the current term, says when it switches, and switches that day",
+    async (universityId, html) => {
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-23T15:00:00.000Z") });
+      const store = createSqliteSemesterStore({ dataDir: makeTempDir() });
+      const demo = createDemoSemester();
+      const syncFall = async () => {
+        const res = await store.applyBrightspaceSync({
+          universityId,
+          courses: [{ ...demo.courses[0]!, universityId, term: "Fall 2026" }],
+          assessments: [],
+          sources: [],
+          proposedChanges: [],
+          syncedAt: new Date().toISOString(),
+        });
+        const { connections } = await store.getSemester();
+        return { ...res, connection: connections.find((c) => c.provider === "brightspace")! };
+      };
+      const bridge: BrightspaceBridge = {
+        openSignInWindow: async () => undefined,
+        checkSession: async () => true,
+        clearSession: async () => undefined,
+        fetchJson: makeWorkingBrightspaceJsonHandler(),
+        fetchPortalPage: async (_uni, o) => ({
+          status: 200,
+          html: html(o),
+          finalUrl: `${o.expectedOrigin}${o.path}`,
+          redirectedToSso: false,
+        }),
+      };
+      const brightspace = { ...createBrightspaceService({ store, bridge }), syncNow: syncFall };
+      const messages: string[] = [];
+      const run = () =>
+        syncUniversityAll({
+          store,
+          bridge,
+          brightspace,
+          universityId,
+          onProgress: (e) => {
+            if (e.platform === "banner_sis" && e.phase === "done") messages.push(e.message);
+          },
+        });
+      try {
+        for (let i = 0; i < 2; i++) {
+          const held = await run();
+          expect(held.meetingsSynced).toBe(0);
+          expect(held.connections.find((c) => c.provider === "banner_sis")?.state).toBe(
+            "connected",
+          );
+          expect(messages.at(-1)).toBe(
+            "Winter 2027 classes start 2027-01-11. Hayzen switches to that term on 2027-01-04.",
+          );
+          expect(await store.getSemester()).toMatchObject({ termLabel: "Fall 2026", meetings: [] });
+        }
+        vi.setSystemTime(new Date("2027-01-04T15:00:00.000Z"));
+        expect((await run()).meetingsSynced).toBe(2);
+        expect(messages.at(-1)).toMatch(/^Synced 2 class meetings \(Winter 2027\)/);
+        expect((await store.getSemester()).termLabel).toBe("Winter 2027");
+        expect((await store.listArchivedTerms()).map((t) => t.label)).toEqual(["Fall 2026"]);
+      } finally {
+        vi.useRealTimers();
+        await store.close();
+      }
+    },
+    30_000,
+  );
 });
 
 it.each([true, false])(

@@ -271,7 +271,13 @@ export interface SemesterStore {
     sources: ReadonlyArray<Source>;
     termLabel?: string | undefined;
     syncedAt: string;
-  }) => Promise<{ meetingsSynced: number; examsSynced: number; transcriptCoursesSynced: number }>;
+  }) => Promise<{
+    meetingsSynced: number;
+    examsSynced: number;
+    transcriptCoursesSynced: number;
+    /** Set when the timetable belongs to a term that has not started, so it was not applied. */
+    heldTerm?: HeldSisTerm;
+  }>;
   readonly applyAuditSync: (payload: {
     universityId: UniversityId;
     degreeAudit: DegreeAuditSummary;
@@ -484,4 +490,12 @@ export interface AiService {
   ) => AsyncIterable<ChatEvent>;
   readonly cancelChat: (threadId: ThreadId) => boolean;
   readonly close?: () => void;
+}
+
+/** A SIS term that is listed before it starts and is not applied to the live semester yet. */
+export interface HeldSisTerm {
+  readonly label: string;
+  readonly firstClassDate: string;
+  /** First day the SIS timetable is applied and the live term is archived. */
+  readonly switchDate: string;
 }

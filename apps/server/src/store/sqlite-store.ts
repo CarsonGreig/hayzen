@@ -4,7 +4,7 @@ import { HayzenRpcError, type AnnotationOp, type SemesterOrigin } from "@hayzen/
 import { KeyedLock } from "@hayzen/core";
 import type { SqliteEngine } from "../db/sqlite-engine.js";
 import { toStoreError } from "../db/sqlite-errors.js";
-import type { SemesterStore } from "../interfaces.js";
+import type { HeldSisTerm, SemesterStore } from "../interfaces.js";
 
 interface WorkerResponse {
   readonly id: number;
@@ -369,6 +369,7 @@ export function createSqliteSemesterStore(options: SqliteStoreOptions): Semester
         meetingsSynced: number;
         examsSynced: number;
         transcriptCoursesSynced: number;
+        heldTerm?: HeldSisTerm;
         revision: number;
       }>("applySisSync", payload);
       void notify(res.revision, "real");
@@ -376,6 +377,7 @@ export function createSqliteSemesterStore(options: SqliteStoreOptions): Semester
         meetingsSynced: res.meetingsSynced,
         examsSynced: res.examsSynced,
         transcriptCoursesSynced: res.transcriptCoursesSynced,
+        ...(res.heldTerm ? { heldTerm: res.heldTerm } : {}),
       };
     },
     async applyAuditSync(payload) {

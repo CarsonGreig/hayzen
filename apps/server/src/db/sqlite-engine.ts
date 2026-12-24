@@ -55,7 +55,7 @@ import type {
   TranscriptCourse,
   UniversityId,
 } from "@hayzen/contracts";
-import { getUniversity, relinkGradePlan, type GradePlanLink } from "@hayzen/core";
+import { getLocalParts, getUniversity, relinkGradePlan, type GradePlanLink } from "@hayzen/core";
 import { createDemoSemester } from "@hayzen/core/demo";
 import { mergeSyncedAssessment } from "@hayzen/core/lms-activity";
 import { isCanvasCategory } from "@hayzen/core/canvas";
@@ -66,11 +66,13 @@ import {
   isOutlineCandidate,
   SYLLABUS_PAGE_LIMIT,
 } from "@hayzen/core/syllabus-draft";
-import type { ProposeChangeInput, RetiredAssessment } from "../interfaces.js";
+import type { HeldSisTerm, ProposeChangeInput, RetiredAssessment } from "../interfaces.js";
 import { configureSqliteDatabase, migrateSqliteDatabase } from "./schema.js";
 import {
   archiveBeforeBrightspaceSync,
   archiveBeforeSisSync,
+  heldUpcomingSisTerm,
+  isExamBeforeTerm,
   archiveFinishedCanvasTerms,
   pruneDroppedCourse,
   archiveList,
@@ -1350,6 +1352,7 @@ export class SqliteEngine {
             payload.universityId,
             payload.syncedAt,
             this.getRevision(),
+            this.localDate(payload.syncedAt),
           )
         : archiveFinishedCanvasTerms(
             this.activeDb,
@@ -1685,6 +1688,10 @@ export class SqliteEngine {
     });
   }
 
+  private localDate(instant: string): string {
+    return getLocalParts(new Date(instant), this.getSettings().timezone).date;
+  }
+
   applySisSync(payload: {
     universityId: UniversityId;
     meetings: ReadonlyArray<ClassMeeting>;
@@ -1700,29 +1707,47 @@ export class SqliteEngine {
     meetingsSynced: number;
     examsSynced: number;
     transcriptCoursesSynced: number;
+    heldTerm?: HeldSisTerm;
     revision: number;
   } {
     return this.runRealDbTransaction(() => {
-      const sisTerm = archiveBeforeSisSync(this.activeDb, {
-        termLabel: payload.termLabel,
-        meetingsCount: payload.meetings.length,
-        examsCount: payload.exams.length,
-        universityId: payload.universityId,
-        syncedAt: payload.syncedAt,
-        revision: this.getRevision(),
-      });
-      if (payload.meetings.length > 0) {
+      // A term that has not started yet keeps its timetable and exams out of the live semester.
+      const heldTerm = heldUpcomingSisTerm(
+        this.activeDb,
+        payload,
+        this.localDate(payload.syncedAt),
+      );
+      const meetings = heldTerm ? [] : payload.meetings;
+      const exams = heldTerm
+        ? payload.exams.filter((e) => isExamBeforeTerm(e, heldTerm))
+        : payload.exams;
+      const sources = heldTerm
+        ? payload.sources.filter(
+            (s) => s.kind !== "banner_schedule" && (s.kind !== "banner_exam" || exams.length > 0),
+          )
+        : payload.sources;
+      const sisTerm = heldTerm
+        ? null
+        : archiveBeforeSisSync(this.activeDb, {
+            termLabel: payload.termLabel,
+            meetingsCount: meetings.length,
+            examsCount: exams.length,
+            universityId: payload.universityId,
+            syncedAt: payload.syncedAt,
+            revision: this.getRevision(),
+          });
+      if (meetings.length > 0) {
         this.activeDb.exec("DELETE FROM meetings;");
         const insMtg = this.activeDb.prepare(
           "INSERT INTO meetings (id, course_id, json) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET course_id = excluded.course_id, json = excluded.json",
         );
-        for (const m of payload.meetings) insMtg.run(m.id, m.courseId, JSON.stringify(m));
+        for (const m of meetings) insMtg.run(m.id, m.courseId, JSON.stringify(m));
 
         // Backfill missing course instructors from synced Banner meetings (preferring Lecture instructors).
         const normCode = (s: string) => s.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
         const instrByCourseId = new Map<string, { instructor: string; isLecture: boolean }>();
         const instrByCode = new Map<string, { instructor: string; isLecture: boolean }>();
-        for (const m of payload.meetings) {
+        for (const m of meetings) {
           const instr = m.instructor?.trim();
           if (!instr) continue;
           const isLecture = m.kind === "Lecture";
@@ -1749,19 +1774,19 @@ export class SqliteEngine {
         }
       }
 
-      if (payload.exams.length > 0) {
+      if (exams.length > 0) {
         const moves = this.readAllJson<ExamEvent>("exams").filter((e) => e.deferral);
         this.activeDb.exec("DELETE FROM exams;");
         const insExam = this.activeDb.prepare(
           "INSERT INTO exams (id, date, json) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET date = excluded.date, json = excluded.json",
         );
-        for (const official of payload.exams) {
+        for (const official of exams) {
           const move = moves.find(
             (e) => e.id === official.id && e.deferral?.originalDate === official.date,
           );
           const ex =
             move &&
-            !payload.exams.some(
+            !exams.some(
               (e) =>
                 e.courseCode === move.courseCode &&
                 e.termCode === move.termCode &&
@@ -1811,7 +1836,7 @@ export class SqliteEngine {
       const insSrc = this.activeDb.prepare(
         "INSERT INTO sources (id, course_id, content_hash, json) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET content_hash = excluded.content_hash, json = excluded.json",
       );
-      for (const s of payload.sources) {
+      for (const s of sources) {
         insSrc.run(s.id, s.courseId ?? null, s.contentHash ?? null, JSON.stringify(s));
       }
 
@@ -1822,7 +1847,11 @@ export class SqliteEngine {
         state: "connected",
         lastSuccessAt: payload.syncedAt,
         lastAttemptAt: payload.syncedAt,
-        courseCount: new Set(payload.meetings.map((m) => m.courseCode ?? m.courseId)).size,
+        courseCount: new Set(
+          (heldTerm ? this.readAllJson<ClassMeeting>("meetings") : meetings).map(
+            (m) => m.courseCode ?? m.courseId,
+          ),
+        ).size,
       };
       this.activeDb
         .prepare(
@@ -1832,9 +1861,10 @@ export class SqliteEngine {
 
       const revision = this.bumpRevision();
       return {
-        meetingsSynced: payload.meetings.length,
-        examsSynced: payload.exams.length,
+        meetingsSynced: meetings.length,
+        examsSynced: exams.length,
         transcriptCoursesSynced: payload.transcript.length,
+        ...(heldTerm ? { heldTerm } : {}),
         revision,
       };
     });
